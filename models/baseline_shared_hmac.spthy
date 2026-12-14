@@ -1,0 +1,207 @@
+/*
+ * Shared-HMAC baseline for the C3 delegation protocol of Donno et al.
+ * Per-hop signatures bind the immediate sender to each request. A domain-wide
+ * HMAC key authenticates delegated authorization evidence. Request and
+ * authorization nonces use separate replay checks.
+ */
+
+theory Baseline_Shared_HMAC
+begin
+
+builtins: hashing, signing
+functions: hmac/2
+
+/* ===== Restrictions ===== */
+restriction Eq:
+  "All x y #i. Eq(x, y)@i ==> x = y"
+
+restriction UniqueLtk:
+  "All A #i #j. RegLtk(A)@i & RegLtk(A)@j ==> #i = #j"
+
+restriction UniqueSharedHmac:
+  "All dom #i #j. RegHmac(dom)@i & RegHmac(dom)@j ==> #i = #j"
+
+restriction UniqueNR:
+  "All R nR #i #j. ConsumeNR(R, nR)@i & ConsumeNR(R, nR)@j ==> #i = #j"
+
+restriction UniqueNA:
+  "All R nA #i #j. ConsumeNA(R, nA)@i & ConsumeNA(R, nA)@j ==> #i = #j"
+
+/* ===== Setup ===== */
+rule Setup_Domain_Hmac:
+  [ Fr(~kA) ]
+  --[ RegHmac($dom) ]->
+  [ !SharedHmac($dom, ~kA) ]
+
+rule Register_Agent:
+  [ Fr(~sk) ]
+  --[ RegLtk($A) ]->
+  [ !Ltk($A, ~sk), !Pk($A, pk(~sk)), Out(pk(~sk)) ]
+
+rule Reveal_Ltk:
+  [ !Ltk($A, ~sk) ]
+  --[ RevealLtk($A) ]->
+  [ Out(~sk) ]
+
+rule Reveal_Shared_Hmac:
+  [ !SharedHmac($dom, ~kA) ]
+  --[ RevealHmac($dom) ]->
+  [ Out(~kA) ]
+
+/* The origin constructs and signs the initial delegation request. */
+rule Origin_Init:
+  let
+    C0      = <'ctx0', $A0, ~ctx>
+    EA0     = <'ea0', $A0, $A1, C0, ~auth, ~sc0, ~nA>
+    tau0    = hmac(~kA, EA0)
+    S01     = <'s01', $A0, $A1, ~nR1, C0, EA0>
+    sig01   = sign(S01, ~sk0)
+    sk_base = h(<'base-sess', ~kA, $A0, $A1, ~nA>)
+  in
+  [ !Ltk($A0, ~sk0)
+  , !SharedHmac($dom, ~kA)
+  , Fr(~ctx), Fr(~auth), Fr(~sc0), Fr(~nA), Fr(~nR1)
+  ]
+  --[ OriginAuth($A0, ~ctx, ~auth, ~sc0)
+    , BaseSessKey($A0, $A1, sk_base)
+    ]->
+  [ Out(<$A0, $A1, ~nR1, ~ctx, ~auth, ~sc0, ~nA, tau0, sig01>)
+  ]
+
+/* The intermediary forwards the origin's authorization and scope. */
+rule Intermediary_Forward_Honest:
+  let
+    C0    = <'ctx0', $A0, ctx>
+    EA0   = <'ea0', $A0, $A1, C0, auth_in, sc0, nA>
+    S01   = <'s01', $A0, $A1, nR1, C0, EA0>
+    C1    = <'ctx1', $A1, ~sid1>
+    EA1   = <'ea1', $A0, $A1, $A2, C0, auth_in, sc0, sc0, nA>
+    tau1  = hmac(~kA, EA1)
+    S12   = <'s12', $A1, $A2, ~nR2, C1, EA1>
+    sig12 = sign(S12, ~sk1)
+  in
+  [ In(<$A0, $A1, nR1, ctx, auth_in, sc0, nA, tau0, sig01>)
+  , !Ltk($A1, ~sk1)
+  , !Pk($A0, pk0)
+  , !SharedHmac($dom, ~kA)
+  , Fr(~sid1), Fr(~nR2)
+  ]
+  --[ Eq(verify(sig01, S01, pk0), true)
+    , Eq(tau0, hmac(~kA, EA0))
+    , ConsumeNR($A1, nR1)
+    , IntermediaryHonest($A1, $A0, $A2, auth_in, sc0)
+    ]->
+  [ Out(<$A0, $A1, $A2, ~nR2, ~sid1, ctx, auth_in, sc0, sc0, nA, tau1, sig12>) ]
+
+/* Model an authorized intermediary substituting the authorization. */
+rule Authorized_Intermediary_TamperAuth:
+  let
+    C0    = <'ctx0', $A0, ctx>
+    EA0   = <'ea0', $A0, $A1, C0, auth_in, sc0, nA>
+    S01   = <'s01', $A0, $A1, nR1, C0, EA0>
+    C1    = <'ctx1', $A1, ~sid1>
+    EA1   = <'ea1', $A0, $A1, $A2, C0, ~auth_tampered, sc0, sc0, nA>
+    tau1  = hmac(~kA, EA1)
+    S12   = <'s12', $A1, $A2, ~nR2, C1, EA1>
+    sig12 = sign(S12, ~sk1)
+  in
+  [ In(<$A0, $A1, nR1, ctx, auth_in, sc0, nA, tau0, sig01>)
+  , !Ltk($A1, ~sk1)
+  , !Pk($A0, pk0)
+  , !SharedHmac($dom, ~kA)
+  , Fr(~sid1), Fr(~nR2), Fr(~auth_tampered)
+  ]
+  --[ Eq(verify(sig01, S01, pk0), true)
+    , Eq(tau0, hmac(~kA, EA0))
+    , ConsumeNR($A1, nR1)
+    , IntermediaryTampered($A1, $A0, ~auth_tampered)
+    ]->
+  [ Out(<$A0, $A1, $A2, ~nR2, ~sid1, ctx, ~auth_tampered, sc0, sc0, nA, tau1, sig12>) ]
+
+/* Model an authorized intermediary widening the delegated scope. */
+rule Authorized_Intermediary_ScopeWiden:
+  let
+    C0    = <'ctx0', $A0, ctx>
+    EA0   = <'ea0', $A0, $A1, C0, auth_in, sc0, nA>
+    S01   = <'s01', $A0, $A1, nR1, C0, EA0>
+    C1    = <'ctx1', $A1, ~sid1>
+    EA1   = <'ea1', $A0, $A1, $A2, C0, auth_in, sc0, ~sc_wide, nA>
+    tau1  = hmac(~kA, EA1)
+    S12   = <'s12', $A1, $A2, ~nR2, C1, EA1>
+    sig12 = sign(S12, ~sk1)
+  in
+  [ In(<$A0, $A1, nR1, ctx, auth_in, sc0, nA, tau0, sig01>)
+  , !Ltk($A1, ~sk1)
+  , !Pk($A0, pk0)
+  , !SharedHmac($dom, ~kA)
+  , Fr(~sid1), Fr(~nR2), Fr(~sc_wide)
+  ]
+  --[ Eq(verify(sig01, S01, pk0), true)
+    , Eq(tau0, hmac(~kA, EA0))
+    , ConsumeNR($A1, nR1)
+    , IntermediaryWidened($A1, $A0, ~sc_wide)
+    ]->
+  [ Out(<$A0, $A1, $A2, ~nR2, ~sid1, ctx, auth_in, sc0, ~sc_wide, nA, tau1, sig12>) ]
+
+/* The verifier checks the signature, HMAC, and replay state. */
+rule Verifier_Receive:
+  let
+    C0    = <'ctx0', $A0, ctx>
+    C1    = <'ctx1', $A1, sid1>
+    EA1   = <'ea1', $A0, $A1, $A2, C0, auth_recv, sc0, sc1, nA>
+    S12   = <'s12', $A1, $A2, nR2, C1, EA1>
+  in
+  [ In(<$A0, $A1, $A2, nR2, sid1, ctx, auth_recv, sc0, sc1, nA, tau1, sig12>)
+  , !Pk($A1, pk1)
+  , !SharedHmac($dom, ~kA)
+  ]
+  --[ Eq(verify(sig12, S12, pk1), true)
+    , Eq(tau1, hmac(~kA, EA1))
+    , ConsumeNR($A2, nR2)
+    , ConsumeNA($A2, nA)
+    , VerifierAccept($A2, $A0, $A1, sid1, auth_recv, sc1)
+    ]->
+  [ ]
+
+/* Executability and baseline security properties. */
+
+lemma baseline_exec:
+  exists-trace
+  "Ex A2 A0 A1 sid auth sc #i #j ctx.
+      OriginAuth(A0, ctx, auth, sc)@j
+    & VerifierAccept(A2, A0, A1, sid, auth, sc)@i
+    & #j < #i
+    & not(Ex #r. RevealLtk(A0)@r)
+    & not(Ex #r. RevealLtk(A1)@r)
+    & not(Ex d #r. RevealHmac(d)@r)"
+
+lemma baseline_origin_authority_integrity:
+  "All A2 A0 A1 sid auth sc #i.
+      VerifierAccept(A2, A0, A1, sid, auth, sc)@i
+    & not(Ex #r. RevealLtk(A0)@r)
+    & not(Ex d #r. RevealHmac(d)@r)
+    ==> Ex ctx sc0 #j. OriginAuth(A0, ctx, auth, sc0)@j & #j < #i"
+
+lemma baseline_scope_monotonicity:
+  "All A2 A0 A1 sid auth sc #i.
+      VerifierAccept(A2, A0, A1, sid, auth, sc)@i
+    & not(Ex #r. RevealLtk(A0)@r)
+    & not(Ex d #r. RevealHmac(d)@r)
+    ==> Ex ctx #j. OriginAuth(A0, ctx, auth, sc)@j & #j < #i"
+
+lemma baseline_context_binding:
+  "All A2 A0 A1 sid auth sc #i.
+      VerifierAccept(A2, A0, A1, sid, auth, sc)@i
+    & not(Ex #r. RevealLtk(A0)@r)
+    & not(Ex d #r. RevealHmac(d)@r)
+    ==> Ex a0 sc0 #j. OriginAuth(A0, sid, a0, sc0)@j & #j < #i"
+
+lemma baseline_pfs:
+  "All A B k #i.
+      BaseSessKey(A, B, k)@i
+    & not(Ex #r. RevealLtk(A)@r & #r < #i)
+    & not(Ex #r. RevealLtk(B)@r & #r < #i)
+    & not(Ex d #r. RevealHmac(d)@r & #r < #i)
+    ==> not(Ex #m. K(k)@m)"
+
+end

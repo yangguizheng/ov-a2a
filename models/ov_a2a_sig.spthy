@@ -1,0 +1,314 @@
+/*
+ * OV-A2A-Sig combines origin-signed delegation and scope attenuation with a
+ * three-flight key exchange. The peers sign the handshake transcript and
+ * confirm possession of the derived key before accepting the session.
+ */
+
+theory OV_A2A_Sig
+begin
+
+builtins: hashing, signing, diffie-hellman
+functions: kdf_eph/2, kdf_sess/2, kdf_conf/2, mac/2, atten/2
+
+/* ===== Restrictions ===== */
+restriction Eq:
+  "All x y #i. Eq(x, y)@i ==> x = y"
+
+restriction UniqueLtk:
+  "All A #i #j. RegLtk(A)@i & RegLtk(A)@j ==> #i = #j"
+
+restriction Neq:
+  "All x #i. Neq(x, x)@i ==> F"
+
+/* Acceptance requires an unrevoked delegation epoch. */
+restriction FailClosedRevocation:
+  "All A0 ctx ep #r #c. Revoked(A0, ctx, ep)@r & EpochCheck(A0, ctx, ep)@c ==> #c < #r"
+
+/* Key registration and long-term key disclosure. */
+rule Register_Agent:
+  [ Fr(~sk) ]
+  --[ RegLtk($A) ]->
+  [ !Ltk($A, ~sk), !Pk($A, pk(~sk)), Out(pk(~sk)) ]
+
+rule Reveal_Ltk:
+  [ !Ltk($A, ~sk) ]
+  --[ RevealLtk($A) ]->
+  [ Out(~sk) ]
+
+/* The origin signs the root capability and initializes its revocation epoch. */
+rule Origin_Issue_Root:
+  let
+    root_body = <'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>
+    sig0      = sign(root_body, ~sk0)
+  in
+  [ !Ltk($A0, ~sk0)
+  , Fr(~ctx), Fr(~ep), Fr(~auth), Fr(~sc0)
+  ]
+  --[ OriginIssue($A0, $A1, ~ctx, ~ep, ~auth, ~sc0)
+    , EpochCreated($A0, ~ctx, ~ep)
+    ]->
+  [ !RootCert($A0, $A1, ~ctx, ~ep, ~auth, ~sc0, sig0)
+  , !EpochActive($A0, ~ctx, ~ep)
+  , Out(<root_body, sig0>)
+  ]
+
+/* The origin revokes the epoch for this delegation context. */
+rule Origin_Revoke_Epoch:
+  [ !Ltk($A0, ~sk0)
+  , !EpochActive($A0, ctx, ep)
+  ]
+  --[ Revoked($A0, ctx, ep) ]->
+  [ Out(<'ov-revoke', $A0, ctx, ep, sign(<'ov-revoke', $A0, ctx, ep>, ~sk0)>)
+  ]
+
+/* Flight 1 sends the attenuated chain and the caller's ephemeral DH share. */
+rule Caller_Send_M1:
+  let
+    root_body = <'ov-root', ctx, ep, $A0, $A1, auth, sc0>
+    sc1       = atten(sc0, ~r1)
+    hop_body  = <'ov-hop1', h(<root_body, sig0>), ctx, ep, $A1, $A2, ~r1, sc1>
+    sig1      = sign(hop_body, ~sk1)
+    h_chain   = h(<root_body, sig0, hop_body, sig1>)
+    e1        = kdf_eph(~rx, ~sk1)
+    gx        = 'g'^e1
+  in
+  [ In(<root_body, sig0>)
+  , !Ltk($A1, ~sk1)
+  , !Pk($A0, pk0)
+  , Fr(~r1), Fr(~rx), Fr(~n1)
+  ]
+  --[ Eq(verify(sig0, root_body, pk0), true)
+    , Neq($A1, $A2)
+    , CallerStart($A1, $A2, $A0, ctx, ep, auth, sc1, gx)
+    ]->
+  [ CallerState1($A1, $A2, $A0, ctx, ep, auth, sc0, sc1, h_chain, ~n1, ~rx, gx)
+  , !EphCaller($A1, $A2, ~n1, ~rx)
+  , Out(<root_body, sig0, hop_body, sig1, gx, ~n1>)
+  ]
+
+/* Disclose the caller's ephemeral randomness for this session. */
+rule Reveal_Eph_Caller:
+  [ !EphCaller($A1, $A2, n1, ~rx) ]
+  --[ RevealEphCaller($A1, $A2, n1) ]->
+  [ Out(~rx) ]
+
+/* The callee verifies the delegation and sends its DH share, signature, and tag. */
+rule Callee_Recv_M1_Send_M2:
+  let
+    root_body = <'ov-root', ctx, ep, $A0, $A1, auth, sc0>
+    sc1       = atten(sc0, r1)
+    hop_body  = <'ov-hop1', h(<root_body, sig0>), ctx, ep, $A1, $A2, r1, sc1>
+    h_chain   = h(<root_body, sig0, hop_body, sig1>)
+    e2        = kdf_eph(~ry, ~sk2)
+    gy        = 'g'^e2
+    dh_ss     = gx^e2
+    tr        = <'ov-tr', $A0, $A1, $A2, ctx, ep, h_chain, n1, gx, gy>
+    sk_sess   = kdf_sess(dh_ss, tr)
+    kappa     = kdf_conf(dh_ss, tr)
+    sig2      = sign(<'ov-m2', tr>, ~sk2)
+    tag2      = mac(kappa, <'s2c', tr>)
+  in
+  [ In(<root_body, sig0, hop_body, sig1, gx, n1>)
+  , !Ltk($A2, ~sk2)
+  , !Pk($A0, pk0)
+  , !Pk($A1, pk1)
+  , !EpochActive($A0, ctx, ep)
+  , Fr(~ry)
+  ]
+  --[ Eq(verify(sig0, root_body, pk0), true)
+    , Eq(verify(sig1, hop_body, pk1), true)
+    , Neq($A1, $A2)
+    , EpochCheck($A0, ctx, ep)
+    , CalleeRunning($A2, $A1, $A0, ctx, ep, auth, sc0, sc1, sk_sess, tr)
+    ]->
+  [ CalleeState2($A2, $A1, $A0, ctx, ep, auth, sc0, sc1, n1, ~ry, gx, gy, tr, sk_sess, kappa)
+  , !EphCallee($A2, $A1, n1, ~ry)
+  , Out(<gy, sig2, tag2>)
+  ]
+
+/* Disclose the callee's ephemeral randomness for this session. */
+rule Reveal_Eph_Callee:
+  [ !EphCallee($A2, $A1, n1, ~ry) ]
+  --[ RevealEphCallee($A2, $A1, n1) ]->
+  [ Out(~ry) ]
+
+/* The caller checks the callee's signature and tag before sending its own. */
+rule Caller_Recv_M2_Send_M3:
+  let
+    e1      = kdf_eph(~rx, ~sk1)
+    dh_ss   = gy^e1
+    tr      = <'ov-tr', $A0, $A1, $A2, ctx, ep, h_chain, ~n1, gx, gy>
+    sk_sess = kdf_sess(dh_ss, tr)
+    kappa   = kdf_conf(dh_ss, tr)
+    sig3    = sign(<'ov-m3', tr>, ~sk1)
+    tag3    = mac(kappa, <'c2s', tr>)
+  in
+  [ CallerState1($A1, $A2, $A0, ctx, ep, auth, sc0, sc1, h_chain, ~n1, ~rx, gx)
+  , In(<gy, sig2, tag2>)
+  , !Ltk($A1, ~sk1)
+  , !Pk($A2, pk2)
+  ]
+  --[ Eq(verify(sig2, <'ov-m2', tr>, pk2), true)
+    , Eq(tag2, mac(kappa, <'s2c', tr>))
+    , CallerRunning($A1, $A2, $A0, ctx, ep, auth, sc0, sc1, sk_sess, tr)
+    , CallerCommit($A1, $A2, $A0, ctx, ep, auth, sc0, sc1, ~n1, sk_sess, tr)
+    , SessKeyCaller($A1, $A2, ~n1, sk_sess)
+    ]->
+  [ !SessKeyStore($A1, $A2, ~n1, sk_sess)
+  , Out(<sig3, tag3>)
+  ]
+
+/* The callee checks the caller's signature, tag, and epoch before accepting. */
+rule Callee_Recv_M3_Commit:
+  [ CalleeState2($A2, $A1, $A0, ctx, ep, auth, sc0, sc1, n1, ~ry, gx, gy, tr, sk_sess, kappa)
+  , In(<sig3, tag3>)
+  , !Pk($A1, pk1)
+  , !EpochActive($A0, ctx, ep)
+  ]
+  --[ Eq(verify(sig3, <'ov-m3', tr>, pk1), true)
+    , Eq(tag3, mac(kappa, <'c2s', tr>))
+    , EpochCheck($A0, ctx, ep)
+    , CalleeCommit($A2, $A1, $A0, ctx, ep, auth, sc0, sc1, n1, sk_sess, tr)
+    , VerifierAccept($A2, $A0, $A1, ctx, ep, auth, sc0, sc1)
+    , SessKeyCallee($A2, $A1, n1, sk_sess)
+    ]->
+  [ !SessKeyStore($A2, $A1, n1, sk_sess)
+  ]
+
+/* Disclose a completed session key. */
+rule Reveal_SessKey:
+  [ !SessKeyStore($P, $Q, n1, sk_sess) ]
+  --[ RevealSK($P, $Q, n1, sk_sess) ]->
+  [ Out(sk_sess) ]
+
+/* Executability, security properties, and key-disclosure controls. */
+
+lemma exec:
+  exists-trace
+  "Ex A2 A1 A0 ctx ep auth sc0 r1 n1 sk tr #i #j #k.
+      OriginIssue(A0, A1, ctx, ep, auth, sc0)@k
+    & CallerCommit(A1, A2, A0, ctx, ep, auth, sc0, atten(sc0, r1), n1, sk, tr)@j
+    & CalleeCommit(A2, A1, A0, ctx, ep, auth, sc0, atten(sc0, r1), n1, sk, tr)@i
+    & #k < #j & #j < #i
+    & not(Ex X #r. RevealLtk(X)@r)
+    & not(Ex A B n #r. RevealEphCaller(A, B, n)@r)
+    & not(Ex A B n #r. RevealEphCallee(A, B, n)@r)
+    & not(Ex P Q n s #r. RevealSK(P, Q, n, s)@r)"
+
+lemma origin_authority_integrity:
+  "All A2 A0 A1 ctx ep auth sc0 sc1 #i.
+      VerifierAccept(A2, A0, A1, ctx, ep, auth, sc0, sc1)@i
+    & not(Ex #r. RevealLtk(A0)@r)
+    ==> Ex #j. OriginIssue(A0, A1, ctx, ep, auth, sc0)@j & #j < #i"
+
+lemma scope_monotonicity:
+  "All A2 A0 A1 ctx ep auth sc0 sc1 #i.
+      VerifierAccept(A2, A0, A1, ctx, ep, auth, sc0, sc1)@i
+    & not(Ex #r. RevealLtk(A0)@r)
+    ==> Ex r1 #j. OriginIssue(A0, A1, ctx, ep, auth, sc0)@j
+                & sc1 = atten(sc0, r1) & #j < #i"
+
+lemma context_binding:
+  "All A2 A1 A0 ctx ep auth sc0 sc1 n1 sk tr #i.
+      CalleeCommit(A2, A1, A0, ctx, ep, auth, sc0, sc1, n1, sk, tr)@i
+    & not(Ex #r. RevealLtk(A0)@r)
+    & not(Ex #r. RevealLtk(A1)@r)
+    ==> (Ex #j. OriginIssue(A0, A1, ctx, ep, auth, sc0)@j & #j < #i)
+      & (Ex #k. CallerCommit(A1, A2, A0, ctx, ep, auth, sc0, sc1, n1, sk, tr)@k & #k < #i)"
+
+lemma auth_injective_callee:
+  "All A2 A1 A0 ctx ep auth sc0 sc1 n1 sk tr #i.
+      CalleeCommit(A2, A1, A0, ctx, ep, auth, sc0, sc1, n1, sk, tr)@i
+    & not(Ex #r. RevealLtk(A1)@r)
+    ==> (Ex #j. CallerRunning(A1, A2, A0, ctx, ep, auth, sc0, sc1, sk, tr)@j & #j < #i)
+      & not(Ex A2p A0p ctxp epp authp sc0p sc1p n1p #i2.
+            CalleeCommit(A2p, A1, A0p, ctxp, epp, authp, sc0p, sc1p, n1p, sk, tr)@i2
+          & not(#i2 = #i))"
+
+lemma auth_injective_caller:
+  "All A1 A2 A0 ctx ep auth sc0 sc1 n1 sk tr #i.
+      CallerCommit(A1, A2, A0, ctx, ep, auth, sc0, sc1, n1, sk, tr)@i
+    & not(Ex #r. RevealLtk(A2)@r)
+    ==> (Ex #j. CalleeRunning(A2, A1, A0, ctx, ep, auth, sc0, sc1, sk, tr)@j & #j < #i)
+      & not(Ex A1p A0p ctxp epp authp sc0p sc1p n1p #i2.
+            CallerCommit(A1p, A2, A0p, ctxp, epp, authp, sc0p, sc1p, n1p, sk, tr)@i2
+          & not(#i2 = #i))"
+
+lemma sk_secrecy_caller:
+  "All A1 A2 n1 sk #i.
+      SessKeyCaller(A1, A2, n1, sk)@i
+    & not(Ex #r. RevealLtk(A1)@r)
+    & not(Ex #r. RevealLtk(A2)@r)
+    & not(Ex P Q n #r. RevealSK(P, Q, n, sk)@r)
+    ==> not(Ex #m. K(sk)@m)"
+
+lemma sk_secrecy_callee:
+  "All A2 A1 n1 sk #i.
+      SessKeyCallee(A2, A1, n1, sk)@i
+    & not(Ex #r. RevealLtk(A1)@r)
+    & not(Ex #r. RevealLtk(A2)@r)
+    & not(Ex P Q n #r. RevealSK(P, Q, n, sk)@r)
+    ==> not(Ex #m. K(sk)@m)"
+
+lemma pfs:
+  "All A2 A1 A0 ctx ep auth sc0 sc1 n1 sk tr #i.
+      CalleeCommit(A2, A1, A0, ctx, ep, auth, sc0, sc1, n1, sk, tr)@i
+    & not(Ex #r. RevealLtk(A1)@r & #r < #i)
+    & not(Ex #r. RevealLtk(A2)@r & #r < #i)
+    & not(Ex #r. RevealEphCaller(A1, A2, n1)@r)
+    & not(Ex #r. RevealEphCallee(A2, A1, n1)@r)
+    & not(Ex P Q n #r. RevealSK(P, Q, n, sk)@r)
+    ==> not(Ex #m. K(sk)@m)"
+
+lemma esl_both:
+  "All A2 A1 A0 ctx ep auth sc0 sc1 n1 sk tr #i.
+      CalleeCommit(A2, A1, A0, ctx, ep, auth, sc0, sc1, n1, sk, tr)@i
+    & not(Ex #r. RevealLtk(A1)@r)
+    & not(Ex #r. RevealLtk(A2)@r)
+    & not(Ex P Q n #r. RevealSK(P, Q, n, sk)@r)
+    ==> not(Ex #m. K(sk)@m)"
+
+lemma kci_callee:
+  "All A2 A1 A0 ctx ep auth sc0 sc1 n1 sk tr #i.
+      CalleeCommit(A2, A1, A0, ctx, ep, auth, sc0, sc1, n1, sk, tr)@i
+    & not(Ex #r. RevealLtk(A1)@r)
+    ==> Ex #j. CallerRunning(A1, A2, A0, ctx, ep, auth, sc0, sc1, sk, tr)@j & #j < #i"
+
+lemma kci_caller:
+  "All A1 A2 A0 ctx ep auth sc0 sc1 n1 sk tr #i.
+      CallerCommit(A1, A2, A0, ctx, ep, auth, sc0, sc1, n1, sk, tr)@i
+    & not(Ex #r. RevealLtk(A2)@r)
+    ==> Ex #j. CalleeRunning(A2, A1, A0, ctx, ep, auth, sc0, sc1, sk, tr)@j & #j < #i"
+
+lemma revocation_freshness:
+  "All A2 A0 A1 ctx ep auth sc0 sc1 #r #a.
+      Revoked(A0, ctx, ep)@r
+    & VerifierAccept(A2, A0, A1, ctx, ep, auth, sc0, sc1)@a
+    ==> #a < #r"
+
+lemma sk_unique:
+  "All A2 A1 A0 ctx ep auth sc0 sc1 n1 sk tr #i
+       A2p A1p A0p ctxp epp authp sc0p sc1p n1p trp #j.
+      CalleeCommit(A2, A1, A0, ctx, ep, auth, sc0, sc1, n1, sk, tr)@i
+    & CalleeCommit(A2p, A1p, A0p, ctxp, epp, authp, sc0p, sc1p, n1p, sk, trp)@j
+    & not(Ex #r. RevealLtk(A1)@r)
+    & not(Ex #r. RevealLtk(A2)@r)
+    ==> #i = #j"
+
+lemma negative_control_root_key_leak:
+  exists-trace
+  "Ex A2 A0 A1 ctx ep auth sc0 sc1 #i #r0.
+      RevealLtk(A0)@r0
+    & VerifierAccept(A2, A0, A1, ctx, ep, auth, sc0, sc1)@i
+    & not(Ex #j. OriginIssue(A0, A1, ctx, ep, auth, sc0)@j)"
+
+lemma negative_control_effective_scalar_leak:
+  exists-trace
+  "Ex A2 A1 A0 ctx ep auth sc0 sc1 n1 sk tr #i #r1 #rx #m.
+      CalleeCommit(A2, A1, A0, ctx, ep, auth, sc0, sc1, n1, sk, tr)@i
+    & RevealLtk(A1)@r1
+    & RevealEphCaller(A1, A2, n1)@rx
+    & K(sk)@m
+    & not(Ex P Q n s #rs. RevealSK(P, Q, n, s)@rs)"
+
+end

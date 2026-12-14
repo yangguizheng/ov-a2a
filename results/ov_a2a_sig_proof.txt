@@ -1,0 +1,3855 @@
+maude tool: 'maude'
+ checking version: 3.5.1. OK.
+ checking installation: OK.
+[Theory OV_A2A_Sig] Theory loaded
+[Theory OV_A2A_Sig] Theory translated
+[Theory OV_A2A_Sig] Derivation checks started
+[Open Chains] Too many chain constraints, stopping precomputation. Open Chains limits (can be changed with -c=): 10
+[Theory OV_A2A_Sig] Derivation checks ended
+[Theory OV_A2A_Sig] Theory closed
+[Saturating Sources] Step 1 (Max 5)
+[Open Chains] Too many chain constraints, stopping precomputation. Open Chains limits (can be changed with -c=): 10
+[Saturating Sources] Step 2 (Max 5)
+[Saturating Sources] Done
+theory OV_A2A_Sig
+
+begin
+
+// Function signature and definition of the equational theory E
+
+builtins: diffie-hellman
+functions: atten/2, fst/1, h/1, kdf_conf/2, kdf_eph/2, kdf_sess/2, mac/2,
+           pair/2, pk/1, sign/2, snd/1, true/0, verify/3
+equations:
+    fst(<x.1, x.2>) = x.1,
+    snd(<x.1, x.2>) = x.2,
+    verify(sign(x.1, x.2), x.1, pk(x.2)) = true
+
+restriction Eq:
+  "∀ x y #i. (Eq( x, y ) @ #i) ⇒ (x = y)"
+  // safety formula
+
+  /*
+  expanded formula:
+  "∀ x y #i. (Eq( x, y ) @ #i) ⇒ (x = y)"
+  */
+
+restriction UniqueLtk:
+  "∀ A #i #j. ((RegLtk( A ) @ #i) ∧ (RegLtk( A ) @ #j)) ⇒ (#i = #j)"
+  // safety formula
+
+  /*
+  expanded formula:
+  "∀ A #i #j. ((RegLtk( A ) @ #i) ∧ (RegLtk( A ) @ #j)) ⇒ (#i = #j)"
+  */
+
+restriction Neq:
+  "∀ x #i. (Neq( x, x ) @ #i) ⇒ (⊥)"
+  // safety formula
+
+  /*
+  expanded formula:
+  "∀ x #i. (Neq( x, x ) @ #i) ⇒ (⊥)"
+  */
+
+restriction FailClosedRevocation:
+  "∀ A0 ctx ep #r #c.
+    ((Revoked( A0, ctx, ep ) @ #r) ∧ (EpochCheck( A0, ctx, ep ) @ #c)) ⇒
+    (#c < #r)"
+  // safety formula
+
+  /*
+  expanded formula:
+  "∀ A0 ctx ep #r #c.
+    ((Revoked( A0, ctx, ep ) @ #r) ∧ (EpochCheck( A0, ctx, ep ) @ #c)) ⇒
+    (#c < #r)"
+  */
+
+rule (modulo E) Register_Agent:
+   [ Fr( ~sk ) ]
+  --[ RegLtk( $A ) ]->
+   [ !Ltk( $A, ~sk ), !Pk( $A, pk(~sk) ), Out( pk(~sk) ) ]
+
+  /* has exactly the trivial AC variant */
+
+rule (modulo E) Reveal_Ltk:
+   [ !Ltk( $A, ~sk ) ] --[ RevealLtk( $A ) ]-> [ Out( ~sk ) ]
+
+  /* has exactly the trivial AC variant */
+
+rule (modulo E) Origin_Issue_Root:
+   [ !Ltk( $A0, ~sk0 ), Fr( ~ctx ), Fr( ~ep ), Fr( ~auth ), Fr( ~sc0 ) ]
+  --[
+  OriginIssue( $A0, $A1, ~ctx, ~ep, ~auth, ~sc0 ),
+  EpochCreated( $A0, ~ctx, ~ep )
+  ]->
+   [
+   !RootCert( $A0, $A1, ~ctx, ~ep, ~auth, ~sc0,
+              sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, ~sk0)
+   ),
+   !EpochActive( $A0, ~ctx, ~ep ),
+   Out( <<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, 
+         sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, ~sk0)>
+   )
+   ]
+
+  /* has exactly the trivial AC variant */
+
+rule (modulo E) Origin_Revoke_Epoch:
+   [ !Ltk( $A0, ~sk0 ), !EpochActive( $A0, ctx, ep ) ]
+  --[ Revoked( $A0, ctx, ep ) ]->
+   [
+   Out( <'ov-revoke', $A0, ctx, ep, sign(<'ov-revoke', $A0, ctx, ep>, ~sk0)>
+   )
+   ]
+
+  /* has exactly the trivial AC variant */
+
+rule (modulo E) Caller_Send_M1:
+   [
+   In( <<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0> ),
+   !Ltk( $A1, ~sk1 ), !Pk( $A0, pk0 ), Fr( ~r1 ), Fr( ~rx ), Fr( ~n1 )
+   ]
+  --[
+  Eq( verify(sig0, <'ov-root', ctx, ep, $A0, $A1, auth, sc0>, pk0), true ),
+  Neq( $A1, $A2 ),
+  CallerStart( $A1, $A2, $A0, ctx, ep, auth, atten(sc0, ~r1),
+               'g'^kdf_eph(~rx, ~sk1)
+  )
+  ]->
+   [
+   CallerState1( $A1, $A2, $A0, ctx, ep, auth, sc0, atten(sc0, ~r1),
+                 h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0, 
+                    <'ov-hop1', h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0>), ctx, 
+                     ep, $A1, $A2, ~r1, atten(sc0, ~r1)>, 
+                    sign(<'ov-hop1', h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0>), 
+                          ctx, ep, $A1, $A2, ~r1, atten(sc0, ~r1)>,
+                         ~sk1)
+                   >),
+                 ~n1, ~rx, 'g'^kdf_eph(~rx, ~sk1)
+   ),
+   !EphCaller( $A1, $A2, ~n1, ~rx ),
+   Out( <<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0, 
+         <'ov-hop1', h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0>), ctx, 
+          ep, $A1, $A2, ~r1, atten(sc0, ~r1)>, 
+         sign(<'ov-hop1', h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0>), 
+               ctx, ep, $A1, $A2, ~r1, atten(sc0, ~r1)>,
+              ~sk1), 
+         'g'^kdf_eph(~rx, ~sk1), ~n1>
+   )
+   ]
+
+  /*
+  rule (modulo AC) Caller_Send_M1:
+     [
+     In( <<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0> ),
+     !Ltk( $A1, ~sk1 ), !Pk( $A0, pk0 ), Fr( ~r1 ), Fr( ~rx ), Fr( ~n1 )
+     ]
+    --[
+    Eq( z, true ), Neq( $A1, $A2 ),
+    CallerStart( $A1, $A2, $A0, ctx, ep, auth, atten(sc0, ~r1),
+                 'g'^kdf_eph(~rx, ~sk1)
+    )
+    ]->
+     [
+     CallerState1( $A1, $A2, $A0, ctx, ep, auth, sc0, atten(sc0, ~r1),
+                   h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0, 
+                      <'ov-hop1', h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0>), ctx, 
+                       ep, $A1, $A2, ~r1, atten(sc0, ~r1)>, 
+                      sign(<'ov-hop1', h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0>), 
+                            ctx, ep, $A1, $A2, ~r1, atten(sc0, ~r1)>,
+                           ~sk1)
+                     >),
+                   ~n1, ~rx, 'g'^kdf_eph(~rx, ~sk1)
+     ),
+     !EphCaller( $A1, $A2, ~n1, ~rx ),
+     Out( <<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0, 
+           <'ov-hop1', h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0>), ctx, 
+            ep, $A1, $A2, ~r1, atten(sc0, ~r1)>, 
+           sign(<'ov-hop1', h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0>), 
+                 ctx, ep, $A1, $A2, ~r1, atten(sc0, ~r1)>,
+                ~sk1), 
+           'g'^kdf_eph(~rx, ~sk1), ~n1>
+     )
+     ]
+    variants (modulo AC)
+    1. $A0   = $A0.37
+       $A1   = $A1.38
+       auth  = auth.44
+       ctx   = ctx.45
+       ep    = ep.46
+       pk0   = pk0.47
+       sc0   = sc0.48
+       sig0  = sig0.49
+       z     = verify(sig0.49,
+                      <'ov-root', ctx.45, ep.46, $A0.37, $A1.38, auth.44, sc0.48>, pk0.47)
+    
+    2. $A0   = $A0.203
+       $A1   = $A1.204
+       auth  = auth.210
+       ctx   = ctx.211
+       ep    = ep.212
+       pk0   = pk(x.404)
+       sc0   = sc0.214
+       sig0  = sign(<'ov-root', ctx.211, ep.212, $A0.203, $A1.204, auth.210, 
+                     sc0.214>,
+                    x.404)
+       z     = true
+  */
+
+rule (modulo E) Reveal_Eph_Caller:
+   [ !EphCaller( $A1, $A2, n1, ~rx ) ]
+  --[ RevealEphCaller( $A1, $A2, n1 ) ]->
+   [ Out( ~rx ) ]
+
+  /* has exactly the trivial AC variant */
+
+rule (modulo E) Callee_Recv_M1_Send_M2:
+   [
+   In( <<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0, 
+        <'ov-hop1', h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0>), ctx, 
+         ep, $A1, $A2, r1, atten(sc0, r1)>, 
+        sig1, gx, n1>
+   ),
+   !Ltk( $A2, ~sk2 ), !Pk( $A0, pk0 ), !Pk( $A1, pk1 ),
+   !EpochActive( $A0, ctx, ep ), Fr( ~ry )
+   ]
+  --[
+  Eq( verify(sig0, <'ov-root', ctx, ep, $A0, $A1, auth, sc0>, pk0), true ),
+  Eq( verify(sig1,
+             <'ov-hop1', h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0>), ctx, 
+              ep, $A1, $A2, r1, atten(sc0, r1)>,
+             pk1),
+      true
+  ),
+  Neq( $A1, $A2 ), EpochCheck( $A0, ctx, ep ),
+  CalleeRunning( $A2, $A1, $A0, ctx, ep, auth, sc0, atten(sc0, r1),
+                 kdf_sess(gx^kdf_eph(~ry, ~sk2),
+                          <'ov-tr', $A0, $A1, $A2, ctx, ep, 
+                           h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0, 
+                              <'ov-hop1', h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0>), ctx, 
+                               ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                              sig1>), 
+                           n1, gx, 'g'^kdf_eph(~ry, ~sk2)>),
+                 <'ov-tr', $A0, $A1, $A2, ctx, ep, 
+                  h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0, 
+                     <'ov-hop1', h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0>), ctx, 
+                      ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                     sig1>), 
+                  n1, gx, 'g'^kdf_eph(~ry, ~sk2)>
+  )
+  ]->
+   [
+   CalleeState2( $A2, $A1, $A0, ctx, ep, auth, sc0, atten(sc0, r1), n1, ~ry,
+                 gx, 'g'^kdf_eph(~ry, ~sk2),
+                 <'ov-tr', $A0, $A1, $A2, ctx, ep, 
+                  h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0, 
+                     <'ov-hop1', h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0>), ctx, 
+                      ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                     sig1>), 
+                  n1, gx, 'g'^kdf_eph(~ry, ~sk2)>,
+                 kdf_sess(gx^kdf_eph(~ry, ~sk2),
+                          <'ov-tr', $A0, $A1, $A2, ctx, ep, 
+                           h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0, 
+                              <'ov-hop1', h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0>), ctx, 
+                               ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                              sig1>), 
+                           n1, gx, 'g'^kdf_eph(~ry, ~sk2)>),
+                 kdf_conf(gx^kdf_eph(~ry, ~sk2),
+                          <'ov-tr', $A0, $A1, $A2, ctx, ep, 
+                           h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0, 
+                              <'ov-hop1', h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0>), ctx, 
+                               ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                              sig1>), 
+                           n1, gx, 'g'^kdf_eph(~ry, ~sk2)>)
+   ),
+   !EphCallee( $A2, $A1, n1, ~ry ),
+   Out( <'g'^kdf_eph(~ry, ~sk2), 
+         sign(<'ov-m2', 'ov-tr', $A0, $A1, $A2, ctx, ep, 
+               h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0, 
+                  <'ov-hop1', h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0>), ctx, 
+                   ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                  sig1>), 
+               n1, gx, 'g'^kdf_eph(~ry, ~sk2)>,
+              ~sk2), 
+         mac(kdf_conf(gx^kdf_eph(~ry, ~sk2),
+                      <'ov-tr', $A0, $A1, $A2, ctx, ep, 
+                       h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0, 
+                          <'ov-hop1', h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0>), ctx, 
+                           ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                          sig1>), 
+                       n1, gx, 'g'^kdf_eph(~ry, ~sk2)>),
+             <'s2c', 'ov-tr', $A0, $A1, $A2, ctx, ep, 
+              h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0, 
+                 <'ov-hop1', h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0>), ctx, 
+                  ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                 sig1>), 
+              n1, gx, 'g'^kdf_eph(~ry, ~sk2)>)
+        >
+   )
+   ]
+
+  /*
+  rule (modulo AC) Callee_Recv_M1_Send_M2:
+     [
+     In( <<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0, 
+          <'ov-hop1', h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0>), ctx, 
+           ep, $A1, $A2, r1, atten(sc0, r1)>, 
+          sig1, gx, n1>
+     ),
+     !Ltk( $A2, ~sk2 ), !Pk( $A0, pk0 ), !Pk( $A1, pk1 ),
+     !EpochActive( $A0, ctx, ep ), Fr( ~ry )
+     ]
+    --[
+    Eq( z.1, true ), Eq( z.2, true ), Neq( $A1, $A2 ),
+    EpochCheck( $A0, ctx, ep ),
+    CalleeRunning( $A2, $A1, $A0, ctx, ep, auth, sc0, atten(sc0, r1),
+                   kdf_sess(z,
+                            <'ov-tr', $A0, $A1, $A2, ctx, ep, 
+                             h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0, 
+                                <'ov-hop1', h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0>), ctx, 
+                                 ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                                sig1>), 
+                             n1, gx, 'g'^kdf_eph(~ry, ~sk2)>),
+                   <'ov-tr', $A0, $A1, $A2, ctx, ep, 
+                    h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0, 
+                       <'ov-hop1', h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0>), ctx, 
+                        ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                       sig1>), 
+                    n1, gx, 'g'^kdf_eph(~ry, ~sk2)>
+    )
+    ]->
+     [
+     CalleeState2( $A2, $A1, $A0, ctx, ep, auth, sc0, atten(sc0, r1), n1, ~ry,
+                   gx, 'g'^kdf_eph(~ry, ~sk2),
+                   <'ov-tr', $A0, $A1, $A2, ctx, ep, 
+                    h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0, 
+                       <'ov-hop1', h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0>), ctx, 
+                        ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                       sig1>), 
+                    n1, gx, 'g'^kdf_eph(~ry, ~sk2)>,
+                   kdf_sess(z,
+                            <'ov-tr', $A0, $A1, $A2, ctx, ep, 
+                             h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0, 
+                                <'ov-hop1', h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0>), ctx, 
+                                 ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                                sig1>), 
+                             n1, gx, 'g'^kdf_eph(~ry, ~sk2)>),
+                   kdf_conf(z,
+                            <'ov-tr', $A0, $A1, $A2, ctx, ep, 
+                             h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0, 
+                                <'ov-hop1', h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0>), ctx, 
+                                 ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                                sig1>), 
+                             n1, gx, 'g'^kdf_eph(~ry, ~sk2)>)
+     ),
+     !EphCallee( $A2, $A1, n1, ~ry ),
+     Out( <'g'^kdf_eph(~ry, ~sk2), 
+           sign(<'ov-m2', 'ov-tr', $A0, $A1, $A2, ctx, ep, 
+                 h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0, 
+                    <'ov-hop1', h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0>), ctx, 
+                     ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                    sig1>), 
+                 n1, gx, 'g'^kdf_eph(~ry, ~sk2)>,
+                ~sk2), 
+           mac(kdf_conf(z,
+                        <'ov-tr', $A0, $A1, $A2, ctx, ep, 
+                         h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0, 
+                            <'ov-hop1', h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0>), ctx, 
+                             ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                            sig1>), 
+                         n1, gx, 'g'^kdf_eph(~ry, ~sk2)>),
+               <'s2c', 'ov-tr', $A0, $A1, $A2, ctx, ep, 
+                h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0, 
+                   <'ov-hop1', h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, sig0>), ctx, 
+                    ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                   sig1>), 
+                n1, gx, 'g'^kdf_eph(~ry, ~sk2)>)
+          >
+     )
+     ]
+    variants (modulo AC)
+     1. $A0   = $A0.42
+        $A1   = $A1.43
+        $A2   = $A2.44
+        ~ry   = ~ry.45
+        ~sk2  = ~sk2.46
+        auth  = auth.47
+        ctx   = ctx.48
+        ep    = ep.49
+        gx    = gx.50
+        pk0   = pk0.52
+        pk1   = pk1.53
+        r1    = r1.54
+        sc0   = sc0.55
+        sig0  = sig0.56
+        sig1  = sig1.57
+        z     = gx.50^kdf_eph(~ry.45, ~sk2.46)
+        z.1   = verify(sig0.56,
+                       <'ov-root', ctx.48, ep.49, $A0.42, $A1.43, auth.47, sc0.55>, pk0.52)
+        z.2   = verify(sig1.57,
+                       <'ov-hop1', 
+                        h(<<'ov-root', ctx.48, ep.49, $A0.42, $A1.43, auth.47, sc0.55>, sig0.56
+                          >), 
+                        ctx.48, ep.49, $A1.43, $A2.44, r1.54, atten(sc0.55, r1.54)>,
+                       pk1.53)
+    
+     2. $A0   = $A0.42
+        $A1   = $A1.43
+        $A2   = $A2.44
+        auth  = auth.47
+        ctx   = ctx.48
+        ep    = ep.49
+        gx    = DH_neutral
+        pk0   = pk0.52
+        pk1   = pk1.53
+        r1    = r1.54
+        sc0   = sc0.55
+        sig0  = sig0.56
+        sig1  = sig1.57
+        z     = DH_neutral
+        z.1   = verify(sig0.56,
+                       <'ov-root', ctx.48, ep.49, $A0.42, $A1.43, auth.47, sc0.55>, pk0.52)
+        z.2   = verify(sig1.57,
+                       <'ov-hop1', 
+                        h(<<'ov-root', ctx.48, ep.49, $A0.42, $A1.43, auth.47, sc0.55>, sig0.56
+                          >), 
+                        ctx.48, ep.49, $A1.43, $A2.44, r1.54, atten(sc0.55, r1.54)>,
+                       pk1.53)
+    
+     3. $A0   = $A0.343
+        $A1   = $A1.344
+        $A2   = $A2.345
+        ~ry   = ~ry.346
+        ~sk2  = ~sk2.347
+        auth  = auth.348
+        ctx   = ctx.349
+        ep    = ep.350
+        gx    = x.683^x.684
+        pk0   = pk0.353
+        pk1   = pk1.354
+        r1    = r1.355
+        sc0   = sc0.356
+        sig0  = sig0.357
+        sig1  = sig1.358
+        z     = x.683^(x.684*kdf_eph(~ry.346, ~sk2.347))
+        z.1   = verify(sig0.357,
+                       <'ov-root', ctx.349, ep.350, $A0.343, $A1.344, auth.348, sc0.356>,
+                       pk0.353)
+        z.2   = verify(sig1.358,
+                       <'ov-hop1', 
+                        h(<<'ov-root', ctx.349, ep.350, $A0.343, $A1.344, auth.348, sc0.356>, 
+                           sig0.357>), 
+                        ctx.349, ep.350, $A1.344, $A2.345, r1.355, atten(sc0.356, r1.355)>,
+                       pk1.354)
+    
+     4. $A0   = $A0.351
+        $A1   = $A1.352
+        $A2   = $A2.353
+        auth  = auth.356
+        ctx   = ctx.357
+        ep    = ep.358
+        gx    = DH_neutral
+        pk0   = pk(x.700)
+        pk1   = pk1.362
+        r1    = r1.363
+        sc0   = sc0.364
+        sig0  = sign(<'ov-root', ctx.357, ep.358, $A0.351, $A1.352, auth.356, 
+                      sc0.364>,
+                     x.700)
+        sig1  = sig1.366
+        z     = DH_neutral
+        z.1   = true
+        z.2   = verify(sig1.366,
+                       <'ov-hop1', 
+                        h(<<'ov-root', ctx.357, ep.358, $A0.351, $A1.352, auth.356, sc0.364>, 
+                           sign(<'ov-root', ctx.357, ep.358, $A0.351, $A1.352, auth.356, sc0.364>,
+                                x.700)
+                          >), 
+                        ctx.357, ep.358, $A1.352, $A2.353, r1.363, atten(sc0.364, r1.363)>,
+                       pk1.362)
+    
+     5. $A0   = $A0.352
+        $A1   = $A1.353
+        $A2   = $A2.354
+        ~ry   = ~ry.355
+        ~sk2  = ~sk2.356
+        auth  = auth.357
+        ctx   = ctx.358
+        ep    = ep.359
+        gx    = gx.360
+        pk0   = pk(x.702)
+        pk1   = pk1.363
+        r1    = r1.364
+        sc0   = sc0.365
+        sig0  = sign(<'ov-root', ctx.358, ep.359, $A0.352, $A1.353, auth.357, 
+                      sc0.365>,
+                     x.702)
+        sig1  = sig1.367
+        z     = gx.360^kdf_eph(~ry.355, ~sk2.356)
+        z.1   = true
+        z.2   = verify(sig1.367,
+                       <'ov-hop1', 
+                        h(<<'ov-root', ctx.358, ep.359, $A0.352, $A1.353, auth.357, sc0.365>, 
+                           sign(<'ov-root', ctx.358, ep.359, $A0.352, $A1.353, auth.357, sc0.365>,
+                                x.702)
+                          >), 
+                        ctx.358, ep.359, $A1.353, $A2.354, r1.364, atten(sc0.365, r1.364)>,
+                       pk1.363)
+    
+     6. $A0   = $A0.352
+        $A1   = $A1.353
+        $A2   = $A2.354
+        auth  = auth.357
+        ctx   = ctx.358
+        ep    = ep.359
+        gx    = DH_neutral
+        pk0   = pk0.362
+        pk1   = pk(x.702)
+        r1    = r1.364
+        sc0   = sc0.365
+        sig0  = sig0.366
+        sig1  = sign(<'ov-hop1', 
+                      h(<<'ov-root', ctx.358, ep.359, $A0.352, $A1.353, auth.357, sc0.365>, 
+                         sig0.366>), 
+                      ctx.358, ep.359, $A1.353, $A2.354, r1.364, atten(sc0.365, r1.364)>,
+                     x.702)
+        z     = DH_neutral
+        z.1   = verify(sig0.366,
+                       <'ov-root', ctx.358, ep.359, $A0.352, $A1.353, auth.357, sc0.365>,
+                       pk0.362)
+        z.2   = true
+    
+     7. $A0   = $A0.352
+        $A1   = $A1.353
+        $A2   = $A2.354
+        auth  = auth.357
+        ctx   = ctx.358
+        ep    = ep.359
+        gx    = DH_neutral
+        pk0   = pk(x.701)
+        pk1   = pk(x.702)
+        r1    = r1.364
+        sc0   = sc0.365
+        sig0  = sign(<'ov-root', ctx.358, ep.359, $A0.352, $A1.353, auth.357, 
+                      sc0.365>,
+                     x.701)
+        sig1  = sign(<'ov-hop1', 
+                      h(<<'ov-root', ctx.358, ep.359, $A0.352, $A1.353, auth.357, sc0.365>, 
+                         sign(<'ov-root', ctx.358, ep.359, $A0.352, $A1.353, auth.357, sc0.365>,
+                              x.701)
+                        >), 
+                      ctx.358, ep.359, $A1.353, $A2.354, r1.364, atten(sc0.365, r1.364)>,
+                     x.702)
+        z     = DH_neutral
+        z.1   = true
+        z.2   = true
+    
+     8. $A0   = $A0.353
+        $A1   = $A1.354
+        $A2   = $A2.355
+        ~ry   = ~ry.356
+        ~sk2  = ~sk2.357
+        auth  = auth.358
+        ctx   = ctx.359
+        ep    = ep.360
+        gx    = gx.361
+        pk0   = pk0.363
+        pk1   = pk(x.704)
+        r1    = r1.365
+        sc0   = sc0.366
+        sig0  = sig0.367
+        sig1  = sign(<'ov-hop1', 
+                      h(<<'ov-root', ctx.359, ep.360, $A0.353, $A1.354, auth.358, sc0.366>, 
+                         sig0.367>), 
+                      ctx.359, ep.360, $A1.354, $A2.355, r1.365, atten(sc0.366, r1.365)>,
+                     x.704)
+        z     = gx.361^kdf_eph(~ry.356, ~sk2.357)
+        z.1   = verify(sig0.367,
+                       <'ov-root', ctx.359, ep.360, $A0.353, $A1.354, auth.358, sc0.366>,
+                       pk0.363)
+        z.2   = true
+    
+     9. $A0   = $A0.353
+        $A1   = $A1.354
+        $A2   = $A2.355
+        ~ry   = ~ry.356
+        ~sk2  = ~sk2.357
+        auth  = auth.358
+        ctx   = ctx.359
+        ep    = ep.360
+        gx    = gx.361
+        pk0   = pk(x.703)
+        pk1   = pk(x.704)
+        r1    = r1.365
+        sc0   = sc0.366
+        sig0  = sign(<'ov-root', ctx.359, ep.360, $A0.353, $A1.354, auth.358, 
+                      sc0.366>,
+                     x.703)
+        sig1  = sign(<'ov-hop1', 
+                      h(<<'ov-root', ctx.359, ep.360, $A0.353, $A1.354, auth.358, sc0.366>, 
+                         sign(<'ov-root', ctx.359, ep.360, $A0.353, $A1.354, auth.358, sc0.366>,
+                              x.703)
+                        >), 
+                      ctx.359, ep.360, $A1.354, $A2.355, r1.365, atten(sc0.366, r1.365)>,
+                     x.704)
+        z     = gx.361^kdf_eph(~ry.356, ~sk2.357)
+        z.1   = true
+        z.2   = true
+    
+    10. $A0   = $A0.353
+        $A1   = $A1.354
+        $A2   = $A2.355
+        ~ry   = ~ry.356
+        ~sk2  = ~sk2.357
+        auth  = auth.358
+        ctx   = ctx.359
+        ep    = ep.360
+        gx    = x.701^x.702
+        pk0   = pk(x.704)
+        pk1   = pk1.364
+        r1    = r1.365
+        sc0   = sc0.366
+        sig0  = sign(<'ov-root', ctx.359, ep.360, $A0.353, $A1.354, auth.358, 
+                      sc0.366>,
+                     x.704)
+        sig1  = sig1.368
+        z     = x.701^(x.702*kdf_eph(~ry.356, ~sk2.357))
+        z.1   = true
+        z.2   = verify(sig1.368,
+                       <'ov-hop1', 
+                        h(<<'ov-root', ctx.359, ep.360, $A0.353, $A1.354, auth.358, sc0.366>, 
+                           sign(<'ov-root', ctx.359, ep.360, $A0.353, $A1.354, auth.358, sc0.366>,
+                                x.704)
+                          >), 
+                        ctx.359, ep.360, $A1.354, $A2.355, r1.365, atten(sc0.366, r1.365)>,
+                       pk1.364)
+    
+    11. $A0   = $A0.354
+        $A1   = $A1.355
+        $A2   = $A2.356
+        ~ry   = ~ry.357
+        ~sk2  = ~sk2.358
+        auth  = auth.359
+        ctx   = ctx.360
+        ep    = ep.361
+        gx    = x.702^x.703
+        pk0   = pk0.364
+        pk1   = pk(x.706)
+        r1    = r1.366
+        sc0   = sc0.367
+        sig0  = sig0.368
+        sig1  = sign(<'ov-hop1', 
+                      h(<<'ov-root', ctx.360, ep.361, $A0.354, $A1.355, auth.359, sc0.367>, 
+                         sig0.368>), 
+                      ctx.360, ep.361, $A1.355, $A2.356, r1.366, atten(sc0.367, r1.366)>,
+                     x.706)
+        z     = x.702^(x.703*kdf_eph(~ry.357, ~sk2.358))
+        z.1   = verify(sig0.368,
+                       <'ov-root', ctx.360, ep.361, $A0.354, $A1.355, auth.359, sc0.367>,
+                       pk0.364)
+        z.2   = true
+    
+    12. $A0   = $A0.354
+        $A1   = $A1.355
+        $A2   = $A2.356
+        ~ry   = ~ry.357
+        ~sk2  = ~sk2.358
+        auth  = auth.359
+        ctx   = ctx.360
+        ep    = ep.361
+        gx    = x.702^x.703
+        pk0   = pk(x.705)
+        pk1   = pk(x.706)
+        r1    = r1.366
+        sc0   = sc0.367
+        sig0  = sign(<'ov-root', ctx.360, ep.361, $A0.354, $A1.355, auth.359, 
+                      sc0.367>,
+                     x.705)
+        sig1  = sign(<'ov-hop1', 
+                      h(<<'ov-root', ctx.360, ep.361, $A0.354, $A1.355, auth.359, sc0.367>, 
+                         sign(<'ov-root', ctx.360, ep.361, $A0.354, $A1.355, auth.359, sc0.367>,
+                              x.705)
+                        >), 
+                      ctx.360, ep.361, $A1.355, $A2.356, r1.366, atten(sc0.367, r1.366)>,
+                     x.706)
+        z     = x.702^(x.703*kdf_eph(~ry.357, ~sk2.358))
+        z.1   = true
+        z.2   = true
+  */
+
+rule (modulo E) Reveal_Eph_Callee:
+   [ !EphCallee( $A2, $A1, n1, ~ry ) ]
+  --[ RevealEphCallee( $A2, $A1, n1 ) ]->
+   [ Out( ~ry ) ]
+
+  /* has exactly the trivial AC variant */
+
+rule (modulo E) Caller_Recv_M2_Send_M3:
+   [
+   CallerState1( $A1, $A2, $A0, ctx, ep, auth, sc0, sc1, h_chain, ~n1, ~rx,
+                 gx
+   ),
+   In( <gy, sig2, tag2> ), !Ltk( $A1, ~sk1 ), !Pk( $A2, pk2 )
+   ]
+  --[
+  Eq( verify(sig2,
+             <'ov-m2', 'ov-tr', $A0, $A1, $A2, ctx, ep, h_chain, ~n1, gx, gy>, pk2),
+      true
+  ),
+  Eq( tag2,
+      mac(kdf_conf(gy^kdf_eph(~rx, ~sk1),
+                   <'ov-tr', $A0, $A1, $A2, ctx, ep, h_chain, ~n1, gx, gy>),
+          <'s2c', 'ov-tr', $A0, $A1, $A2, ctx, ep, h_chain, ~n1, gx, gy>)
+  ),
+  CallerRunning( $A1, $A2, $A0, ctx, ep, auth, sc0, sc1,
+                 kdf_sess(gy^kdf_eph(~rx, ~sk1),
+                          <'ov-tr', $A0, $A1, $A2, ctx, ep, h_chain, ~n1, gx, gy>),
+                 <'ov-tr', $A0, $A1, $A2, ctx, ep, h_chain, ~n1, gx, gy>
+  ),
+  CallerCommit( $A1, $A2, $A0, ctx, ep, auth, sc0, sc1, ~n1,
+                kdf_sess(gy^kdf_eph(~rx, ~sk1),
+                         <'ov-tr', $A0, $A1, $A2, ctx, ep, h_chain, ~n1, gx, gy>),
+                <'ov-tr', $A0, $A1, $A2, ctx, ep, h_chain, ~n1, gx, gy>
+  ),
+  SessKeyCaller( $A1, $A2, ~n1,
+                 kdf_sess(gy^kdf_eph(~rx, ~sk1),
+                          <'ov-tr', $A0, $A1, $A2, ctx, ep, h_chain, ~n1, gx, gy>)
+  )
+  ]->
+   [
+   !SessKeyStore( $A1, $A2, ~n1,
+                  kdf_sess(gy^kdf_eph(~rx, ~sk1),
+                           <'ov-tr', $A0, $A1, $A2, ctx, ep, h_chain, ~n1, gx, gy>)
+   ),
+   Out( <
+         sign(<'ov-m3', 'ov-tr', $A0, $A1, $A2, ctx, ep, h_chain, ~n1, gx, gy>,
+              ~sk1), 
+         mac(kdf_conf(gy^kdf_eph(~rx, ~sk1),
+                      <'ov-tr', $A0, $A1, $A2, ctx, ep, h_chain, ~n1, gx, gy>),
+             <'c2s', 'ov-tr', $A0, $A1, $A2, ctx, ep, h_chain, ~n1, gx, gy>)
+        >
+   )
+   ]
+
+  /*
+  rule (modulo AC) Caller_Recv_M2_Send_M3:
+     [
+     CallerState1( $A1, $A2, $A0, ctx, ep, auth, sc0, sc1, h_chain, ~n1, ~rx,
+                   gx
+     ),
+     In( <gy, sig2, tag2> ), !Ltk( $A1, ~sk1 ), !Pk( $A2, pk2 )
+     ]
+    --[
+    Eq( z.1, true ),
+    Eq( tag2,
+        mac(kdf_conf(z, <'ov-tr', $A0, $A1, $A2, ctx, ep, h_chain, ~n1, gx, gy>),
+            <'s2c', 'ov-tr', $A0, $A1, $A2, ctx, ep, h_chain, ~n1, gx, gy>)
+    ),
+    CallerRunning( $A1, $A2, $A0, ctx, ep, auth, sc0, sc1,
+                   kdf_sess(z, <'ov-tr', $A0, $A1, $A2, ctx, ep, h_chain, ~n1, gx, gy>),
+                   <'ov-tr', $A0, $A1, $A2, ctx, ep, h_chain, ~n1, gx, gy>
+    ),
+    CallerCommit( $A1, $A2, $A0, ctx, ep, auth, sc0, sc1, ~n1,
+                  kdf_sess(z, <'ov-tr', $A0, $A1, $A2, ctx, ep, h_chain, ~n1, gx, gy>),
+                  <'ov-tr', $A0, $A1, $A2, ctx, ep, h_chain, ~n1, gx, gy>
+    ),
+    SessKeyCaller( $A1, $A2, ~n1,
+                   kdf_sess(z, <'ov-tr', $A0, $A1, $A2, ctx, ep, h_chain, ~n1, gx, gy>)
+    )
+    ]->
+     [
+     !SessKeyStore( $A1, $A2, ~n1,
+                    kdf_sess(z, <'ov-tr', $A0, $A1, $A2, ctx, ep, h_chain, ~n1, gx, gy>)
+     ),
+     Out( <
+           sign(<'ov-m3', 'ov-tr', $A0, $A1, $A2, ctx, ep, h_chain, ~n1, gx, gy>,
+                ~sk1), 
+           mac(kdf_conf(z, <'ov-tr', $A0, $A1, $A2, ctx, ep, h_chain, ~n1, gx, gy>),
+               <'c2s', 'ov-tr', $A0, $A1, $A2, ctx, ep, h_chain, ~n1, gx, gy>)
+          >
+     )
+     ]
+    variants (modulo AC)
+     1. $A0   = $A0.39
+        $A1   = $A1.40
+        $A2   = $A2.41
+        ~n1   = ~n1.42
+        ~rx   = ~rx.43
+        ~sk1  = ~sk1.44
+        ctx   = ctx.46
+        ep    = ep.47
+        gx    = gx.48
+        gy    = gy.49
+        h_chain
+              = h_chain.50
+        pk2   = pk2.51
+        sig2  = sig2.54
+        z     = gy.49^kdf_eph(~rx.43, ~sk1.44)
+        z.1   = verify(sig2.54,
+                       <'ov-m2', 'ov-tr', $A0.39, $A1.40, $A2.41, ctx.46, ep.47, h_chain.50, 
+                        ~n1.42, gx.48, gy.49>,
+                       pk2.51)
+    
+     2. $A0   = $A0.39
+        $A1   = $A1.40
+        $A2   = $A2.41
+        ~n1   = ~n1.42
+        ctx   = ctx.46
+        ep    = ep.47
+        gx    = gx.48
+        gy    = DH_neutral
+        h_chain
+              = h_chain.50
+        pk2   = pk2.51
+        sig2  = sig2.54
+        z     = DH_neutral
+        z.1   = verify(sig2.54,
+                       <'ov-m2', 'ov-tr', $A0.39, $A1.40, $A2.41, ctx.46, ep.47, h_chain.50, 
+                        ~n1.42, gx.48, DH_neutral>,
+                       pk2.51)
+    
+     3. $A0   = $A0.41
+        $A1   = $A1.42
+        $A2   = $A2.43
+        ~n1   = ~n1.44
+        ~rx   = ~rx.45
+        ~sk1  = ~sk1.46
+        ctx   = ctx.48
+        ep    = ep.49
+        gx    = gx.50
+        gy    = z.58^inv(kdf_eph(~rx.45, ~sk1.46))
+        h_chain
+              = h_chain.52
+        pk2   = pk2.53
+        sig2  = sig2.56
+        z     = z.58
+        z.1   = verify(sig2.56,
+                       <'ov-m2', 'ov-tr', $A0.41, $A1.42, $A2.43, ctx.48, ep.49, h_chain.52, 
+                        ~n1.44, gx.50, z.58^inv(kdf_eph(~rx.45, ~sk1.46))>,
+                       pk2.53)
+    
+     4. $A0   = $A0.94
+        $A1   = $A1.95
+        $A2   = $A2.96
+        ~n1   = ~n1.97
+        ~rx   = ~rx.98
+        ~sk1  = ~sk1.99
+        ctx   = ctx.101
+        ep    = ep.102
+        gx    = gx.103
+        gy    = x.185^x.186
+        h_chain
+              = h_chain.105
+        pk2   = pk2.106
+        sig2  = sig2.109
+        z     = x.185^(x.186*kdf_eph(~rx.98, ~sk1.99))
+        z.1   = verify(sig2.109,
+                       <'ov-m2', 'ov-tr', $A0.94, $A1.95, $A2.96, ctx.101, ep.102, h_chain.105, 
+                        ~n1.97, gx.103, x.185^x.186>,
+                       pk2.106)
+    
+     5. $A0   = $A0.100
+        $A1   = $A1.101
+        $A2   = $A2.102
+        ~n1   = ~n1.103
+        ~rx   = ~rx.104
+        ~sk1  = ~sk1.105
+        ctx   = ctx.107
+        ep    = ep.108
+        gx    = gx.109
+        gy    = x.197^inv((x.198*kdf_eph(~rx.104, ~sk1.105)))
+        h_chain
+              = h_chain.111
+        pk2   = pk2.112
+        sig2  = sig2.115
+        z     = x.197^inv(x.198)
+        z.1   = verify(sig2.115,
+                       <'ov-m2', 'ov-tr', $A0.100, $A1.101, $A2.102, ctx.107, ep.108, 
+                        h_chain.111, ~n1.103, gx.109, 
+                        x.197^inv((x.198*kdf_eph(~rx.104, ~sk1.105)))>,
+                       pk2.112)
+    
+     6. $A0   = $A0.100
+        $A1   = $A1.101
+        $A2   = $A2.102
+        ~n1   = ~n1.103
+        ~rx   = ~rx.104
+        ~sk1  = ~sk1.105
+        ctx   = ctx.107
+        ep    = ep.108
+        gx    = gx.109
+        gy    = x.197^(x.198*inv(kdf_eph(~rx.104, ~sk1.105)))
+        h_chain
+              = h_chain.111
+        pk2   = pk2.112
+        sig2  = sig2.115
+        z     = x.197^x.198
+        z.1   = verify(sig2.115,
+                       <'ov-m2', 'ov-tr', $A0.100, $A1.101, $A2.102, ctx.107, ep.108, 
+                        h_chain.111, ~n1.103, gx.109, 
+                        x.197^(x.198*inv(kdf_eph(~rx.104, ~sk1.105)))>,
+                       pk2.112)
+    
+     7. $A0   = $A0.101
+        $A1   = $A1.102
+        $A2   = $A2.103
+        ~n1   = ~n1.104
+        ~rx   = ~rx.105
+        ~sk1  = ~sk1.106
+        ctx   = ctx.108
+        ep    = ep.109
+        gx    = gx.110
+        gy    = x.198^(x.199*inv((x.200*kdf_eph(~rx.105, ~sk1.106))))
+        h_chain
+              = h_chain.112
+        pk2   = pk2.113
+        sig2  = sig2.116
+        z     = x.198^(x.199*inv(x.200))
+        z.1   = verify(sig2.116,
+                       <'ov-m2', 'ov-tr', $A0.101, $A1.102, $A2.103, ctx.108, ep.109, 
+                        h_chain.112, ~n1.104, gx.110, 
+                        x.198^(x.199*inv((x.200*kdf_eph(~rx.105, ~sk1.106))))>,
+                       pk2.113)
+    
+     8. $A0   = $A0.104
+        $A1   = $A1.105
+        $A2   = $A2.106
+        ~n1   = ~n1.107
+        ctx   = ctx.111
+        ep    = ep.112
+        gx    = gx.113
+        gy    = DH_neutral
+        h_chain
+              = h_chain.115
+        pk2   = pk(x.206)
+        sig2  = sign(<'ov-m2', 'ov-tr', $A0.104, $A1.105, $A2.106, ctx.111, 
+                      ep.112, h_chain.115, ~n1.107, gx.113, DH_neutral>,
+                     x.206)
+        z     = DH_neutral
+        z.1   = true
+    
+     9. $A0   = $A0.105
+        $A1   = $A1.106
+        $A2   = $A2.107
+        ~n1   = ~n1.108
+        ~rx   = ~rx.109
+        ~sk1  = ~sk1.110
+        ctx   = ctx.112
+        ep    = ep.113
+        gx    = gx.114
+        gy    = gy.115
+        h_chain
+              = h_chain.116
+        pk2   = pk(x.208)
+        sig2  = sign(<'ov-m2', 'ov-tr', $A0.105, $A1.106, $A2.107, ctx.112, 
+                      ep.113, h_chain.116, ~n1.108, gx.114, gy.115>,
+                     x.208)
+        z     = gy.115^kdf_eph(~rx.109, ~sk1.110)
+        z.1   = true
+    
+    10. $A0   = $A0.105
+        $A1   = $A1.106
+        $A2   = $A2.107
+        ~n1   = ~n1.108
+        ~rx   = ~rx.109
+        ~sk1  = ~sk1.110
+        ctx   = ctx.112
+        ep    = ep.113
+        gx    = gx.114
+        gy    = z.122^inv(kdf_eph(~rx.109, ~sk1.110))
+        h_chain
+              = h_chain.116
+        pk2   = pk(x.208)
+        sig2  = sign(<'ov-m2', 'ov-tr', $A0.105, $A1.106, $A2.107, ctx.112, 
+                      ep.113, h_chain.116, ~n1.108, gx.114, 
+                      z.122^inv(kdf_eph(~rx.109, ~sk1.110))>,
+                     x.208)
+        z     = z.122
+        z.1   = true
+    
+    11. $A0   = $A0.106
+        $A1   = $A1.107
+        $A2   = $A2.108
+        ~n1   = ~n1.109
+        ~rx   = ~rx.110
+        ~sk1  = ~sk1.111
+        ctx   = ctx.113
+        ep    = ep.114
+        gx    = gx.115
+        gy    = x.207^x.208
+        h_chain
+              = h_chain.117
+        pk2   = pk(x.210)
+        sig2  = sign(<'ov-m2', 'ov-tr', $A0.106, $A1.107, $A2.108, ctx.113, 
+                      ep.114, h_chain.117, ~n1.109, gx.115, x.207^x.208>,
+                     x.210)
+        z     = x.207^(x.208*kdf_eph(~rx.110, ~sk1.111))
+        z.1   = true
+    
+    12. $A0   = $A0.106
+        $A1   = $A1.107
+        $A2   = $A2.108
+        ~n1   = ~n1.109
+        ~rx   = ~rx.110
+        ~sk1  = ~sk1.111
+        ctx   = ctx.113
+        ep    = ep.114
+        gx    = gx.115
+        gy    = x.207^inv((x.208*kdf_eph(~rx.110, ~sk1.111)))
+        h_chain
+              = h_chain.117
+        pk2   = pk(x.210)
+        sig2  = sign(<'ov-m2', 'ov-tr', $A0.106, $A1.107, $A2.108, ctx.113, 
+                      ep.114, h_chain.117, ~n1.109, gx.115, 
+                      x.207^inv((x.208*kdf_eph(~rx.110, ~sk1.111)))>,
+                     x.210)
+        z     = x.207^inv(x.208)
+        z.1   = true
+    
+    13. $A0   = $A0.106
+        $A1   = $A1.107
+        $A2   = $A2.108
+        ~n1   = ~n1.109
+        ~rx   = ~rx.110
+        ~sk1  = ~sk1.111
+        ctx   = ctx.113
+        ep    = ep.114
+        gx    = gx.115
+        gy    = x.207^(x.208*inv(kdf_eph(~rx.110, ~sk1.111)))
+        h_chain
+              = h_chain.117
+        pk2   = pk(x.210)
+        sig2  = sign(<'ov-m2', 'ov-tr', $A0.106, $A1.107, $A2.108, ctx.113, 
+                      ep.114, h_chain.117, ~n1.109, gx.115, 
+                      x.207^(x.208*inv(kdf_eph(~rx.110, ~sk1.111)))>,
+                     x.210)
+        z     = x.207^x.208
+        z.1   = true
+    
+    14. $A0   = $A0.107
+        $A1   = $A1.108
+        $A2   = $A2.109
+        ~n1   = ~n1.110
+        ~rx   = ~rx.111
+        ~sk1  = ~sk1.112
+        ctx   = ctx.114
+        ep    = ep.115
+        gx    = gx.116
+        gy    = x.208^(x.209*inv((x.210*kdf_eph(~rx.111, ~sk1.112))))
+        h_chain
+              = h_chain.118
+        pk2   = pk(x.212)
+        sig2  = sign(<'ov-m2', 'ov-tr', $A0.107, $A1.108, $A2.109, ctx.114, 
+                      ep.115, h_chain.118, ~n1.110, gx.116, 
+                      x.208^(x.209*inv((x.210*kdf_eph(~rx.111, ~sk1.112))))>,
+                     x.212)
+        z     = x.208^(x.209*inv(x.210))
+        z.1   = true
+  */
+
+rule (modulo E) Callee_Recv_M3_Commit:
+   [
+   CalleeState2( $A2, $A1, $A0, ctx, ep, auth, sc0, sc1, n1, ~ry, gx, gy,
+                 tr, sk_sess, kappa
+   ),
+   In( <sig3, tag3> ), !Pk( $A1, pk1 ), !EpochActive( $A0, ctx, ep )
+   ]
+  --[
+  Eq( verify(sig3, <'ov-m3', tr>, pk1), true ),
+  Eq( tag3, mac(kappa, <'c2s', tr>) ), EpochCheck( $A0, ctx, ep ),
+  CalleeCommit( $A2, $A1, $A0, ctx, ep, auth, sc0, sc1, n1, sk_sess, tr ),
+  VerifierAccept( $A2, $A0, $A1, ctx, ep, auth, sc0, sc1 ),
+  SessKeyCallee( $A2, $A1, n1, sk_sess )
+  ]->
+   [ !SessKeyStore( $A2, $A1, n1, sk_sess ) ]
+
+  /*
+  rule (modulo AC) Callee_Recv_M3_Commit:
+     [
+     CalleeState2( $A2, $A1, $A0, ctx, ep, auth, sc0, sc1, n1, ~ry, gx, gy,
+                   tr, sk_sess, kappa
+     ),
+     In( <sig3, tag3> ), !Pk( $A1, pk1 ), !EpochActive( $A0, ctx, ep )
+     ]
+    --[
+    Eq( z, true ), Eq( tag3, mac(kappa, <'c2s', tr>) ),
+    EpochCheck( $A0, ctx, ep ),
+    CalleeCommit( $A2, $A1, $A0, ctx, ep, auth, sc0, sc1, n1, sk_sess, tr ),
+    VerifierAccept( $A2, $A0, $A1, ctx, ep, auth, sc0, sc1 ),
+    SessKeyCallee( $A2, $A1, n1, sk_sess )
+    ]->
+     [ !SessKeyStore( $A2, $A1, n1, sk_sess ) ]
+    variants (modulo AC)
+    1. pk1   = pk1.21
+       sig3  = sig3.24
+       tr    = tr.27
+       z     = verify(sig3.24, <'ov-m3', tr.27>, pk1.21)
+    
+    2. pk1   = pk(x.26)
+       sig3  = sign(<'ov-m3', tr.24>, x.26)
+       tr    = tr.24
+       z     = true
+  */
+
+rule (modulo E) Reveal_SessKey:
+   [ !SessKeyStore( $P, $Q, n1, sk_sess ) ]
+  --[ RevealSK( $P, $Q, n1, sk_sess ) ]->
+   [ Out( sk_sess ) ]
+
+  /* has exactly the trivial AC variant */
+
+lemma exec:
+  exists-trace
+  "∃ A2 A1 A0 ctx ep auth sc0 r1 n1 sk tr #i #j #k.
+    ((((((((OriginIssue( A0, A1, ctx, ep, auth, sc0 ) @ #k) ∧
+           (CallerCommit( A1, A2, A0, ctx, ep, auth, sc0, atten(sc0, r1), n1, sk, tr
+            ) @ #j)) ∧
+          (CalleeCommit( A2, A1, A0, ctx, ep, auth, sc0, atten(sc0, r1), n1, sk, tr
+           ) @ #i)) ∧
+         (#k < #j)) ∧
+        (#j < #i)) ∧
+       (¬(∃ X #r. RevealLtk( X ) @ #r))) ∧
+      (¬(∃ A B n #r. RevealEphCaller( A, B, n ) @ #r))) ∧
+     (¬(∃ A B n #r. RevealEphCallee( A, B, n ) @ #r))) ∧
+    (¬(∃ P Q n s #r. RevealSK( P, Q, n, s ) @ #r))"
+/*
+guarded formula characterizing all satisfying traces:
+"∃ A2 A1 A0 ctx ep auth sc0 r1 n1 sk tr #i #j #k.
+  (OriginIssue( A0, A1, ctx, ep, auth, sc0 ) @ #k) ∧
+  (CallerCommit( A1, A2, A0, ctx, ep, auth, sc0, atten(sc0, r1), n1, sk, tr
+   ) @ #j) ∧
+  (CalleeCommit( A2, A1, A0, ctx, ep, auth, sc0, atten(sc0, r1), n1, sk, tr
+   ) @ #i)
+ ∧
+  (#k < #j) ∧
+  (#j < #i) ∧
+  (∀ X #r. (RevealLtk( X ) @ #r) ⇒ ⊥) ∧
+  (∀ A B n #r. (RevealEphCaller( A, B, n ) @ #r) ⇒ ⊥) ∧
+  (∀ A B n #r. (RevealEphCallee( A, B, n ) @ #r) ⇒ ⊥) ∧
+  (∀ P Q n s #r. (RevealSK( P, Q, n, s ) @ #r) ⇒ ⊥)"
+*/
+simplify
+solve( CalleeState2( $A2, $A1, $A0, ~ctx, ~ep, ~auth, ~sc0,
+                     atten(~sc0, r1), ~n1, ~ry, gx, gy,
+                     <'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, h_chain, ~n1, gx.1, gy.1>,
+                     kdf_sess(z,
+                              <'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, h_chain, ~n1, gx.1, gy.1>),
+                     kappa
+       ) ▶₀ #i )
+  case Callee_Recv_M1_Send_M2
+  solve( !Pk( $A1, pk(x) ) ▶₂ #i )
+    case Register_Agent
+    solve( !EpochActive( $A0, ~ctx, ~ep ) ▶₃ #i )
+      case Origin_Issue_Root
+      solve( CallerState1( $A1, $A2, $A0, ~ctx, ~ep, ~auth, ~sc0,
+                           atten(~sc0, r1),
+                           h(<<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, 
+                              sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, ~sk0), 
+                              <'ov-hop1', 
+                               h(<<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, 
+                                  sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, ~sk0)>), 
+                               ~ctx, ~ep, $A1, $A2, r1, atten(~sc0, r1)>, 
+                              sign(<'ov-hop1', 
+                                    h(<<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, 
+                                       sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, ~sk0)>), 
+                                    ~ctx, ~ep, $A1, $A2, r1, atten(~sc0, r1)>,
+                                   ~sk)
+                             >),
+                           ~n1, ~rx, 'g'^kdf_eph(~rx, ~sk1)
+             ) ▶₀ #j )
+        case Caller_Send_M1
+        solve( !Ltk( $A1, ~sk ) ▶₂ #j )
+          case Register_Agent
+          solve( !Pk( $A2, pk(x) ) ▶₃ #j )
+            case Register_Agent
+            solve( !KU( ~ctx ) @ #vk.13 )
+              case Origin_Issue_Root
+              solve( !KU( ~ep ) @ #vk.20 )
+                case Origin_Issue_Root
+                solve( !KU( ~auth ) @ #vk.28 )
+                  case Origin_Issue_Root
+                  solve( !KU( ~sc0 ) @ #vk.29 )
+                    case Origin_Issue_Root
+                    solve( !KU( ~n1 ) @ #vk.42 )
+                      case Caller_Send_M1
+                      solve( !KU( ~r1 ) @ #vk.37 )
+                        case Caller_Send_M1
+                        solve( !KU( sign(<'ov-m3', 'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                                          h(<<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, 
+                                             sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, ~sk0), 
+                                             <'ov-hop1', 
+                                              h(<<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, 
+                                                 sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, ~sk0)>), 
+                                              ~ctx, ~ep, $A1, $A2, ~r1, atten(~sc0, ~r1)>, 
+                                             sign(<'ov-hop1', 
+                                                   h(<<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, 
+                                                      sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>,
+                                                           ~sk0)
+                                                     >), 
+                                                   ~ctx, ~ep, $A1, $A2, ~r1, atten(~sc0, ~r1)>,
+                                                  ~sk)
+                                            >), 
+                                          ~n1, 'g'^kdf_eph(~rx, ~sk), 'g'^kdf_eph(~ry, ~sk2)>,
+                                         ~sk)
+                               ) @ #vk.23 )
+                          case Caller_Recv_M2_Send_M3
+                          solve( !KU( sign(<'ov-m2', 'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                                            h(<<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, 
+                                               sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, ~sk0), 
+                                               <'ov-hop1', 
+                                                h(<<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, 
+                                                   sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, ~sk0)
+                                                  >), 
+                                                ~ctx, ~ep, $A1, $A2, ~r1, atten(~sc0, ~r1)>, 
+                                               sign(<'ov-hop1', 
+                                                     h(<<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, 
+                                                        sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>,
+                                                             ~sk0)
+                                                       >), 
+                                                     ~ctx, ~ep, $A1, $A2, ~r1, atten(~sc0, ~r1)>,
+                                                    ~sk)
+                                              >), 
+                                            ~n1, 'g'^kdf_eph(~rx, ~sk), 'g'^kdf_eph(~ry, ~sk2)>,
+                                           ~sk2)
+                                 ) @ #vk.31 )
+                            case Callee_Recv_M1_Send_M2
+                            solve( !KU( sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, ~sk0)
+                                   ) @ #vk.36 )
+                              case Origin_Issue_Root
+                              solve( !KU( sign(<'ov-hop1', 
+                                                h(<<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, 
+                                                   sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, ~sk0)
+                                                  >), 
+                                                ~ctx, ~ep, $A1, $A2, ~r1, atten(~sc0, ~r1)>,
+                                               ~sk)
+                                     ) @ #vk.41 )
+                                case Caller_Send_M1
+                                solve( !KU( mac(kdf_conf('g'^(kdf_eph(~rx, ~sk)*kdf_eph(~ry, ~sk2)),
+                                                         <'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                                                          h(<<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, 
+                                                             sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0
+                                                                  >,
+                                                                  ~sk0), 
+                                                             <'ov-hop1', 
+                                                              h(<
+                                                                 <'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0
+                                                                 >, 
+                                                                 sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, 
+                                                                       ~sc0>,
+                                                                      ~sk0)
+                                                                >), 
+                                                              ~ctx, ~ep, $A1, $A2, ~r1, atten(~sc0, ~r1)>, 
+                                                             sign(<'ov-hop1', 
+                                                                   h(<
+                                                                      <'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, 
+                                                                       ~sc0>, 
+                                                                      sign(<'ov-root', ~ctx, ~ep, $A0, $A1, 
+                                                                            ~auth, ~sc0>,
+                                                                           ~sk0)
+                                                                     >), 
+                                                                   ~ctx, ~ep, $A1, $A2, ~r1, atten(~sc0, ~r1)
+                                                                  >,
+                                                                  ~sk)
+                                                            >), 
+                                                          ~n1, 'g'^kdf_eph(~rx, ~sk), 'g'^kdf_eph(~ry, ~sk2)
+                                                         >),
+                                                <'c2s', 'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                                                 h(<<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, 
+                                                    sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>,
+                                                         ~sk0), 
+                                                    <'ov-hop1', 
+                                                     h(<<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, 
+                                                        sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>,
+                                                             ~sk0)
+                                                       >), 
+                                                     ~ctx, ~ep, $A1, $A2, ~r1, atten(~sc0, ~r1)>, 
+                                                    sign(<'ov-hop1', 
+                                                          h(<<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, 
+                                                             sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0
+                                                                  >,
+                                                                  ~sk0)
+                                                            >), 
+                                                          ~ctx, ~ep, $A1, $A2, ~r1, atten(~sc0, ~r1)>,
+                                                         ~sk)
+                                                   >), 
+                                                 ~n1, 'g'^kdf_eph(~rx, ~sk), 'g'^kdf_eph(~ry, ~sk2)>)
+                                       ) @ #vk.32 )
+                                  case Caller_Recv_M2_Send_M3
+                                  solve( !KU( mac(kdf_conf('g'^(kdf_eph(~rx, ~sk)*kdf_eph(~ry, ~sk2)),
+                                                           <'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                                                            h(<<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, 
+                                                               sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, 
+                                                                     ~sc0>,
+                                                                    ~sk0), 
+                                                               <'ov-hop1', 
+                                                                h(<
+                                                                   <'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, 
+                                                                    ~sc0>, 
+                                                                   sign(<'ov-root', ~ctx, ~ep, $A0, $A1, 
+                                                                         ~auth, ~sc0>,
+                                                                        ~sk0)
+                                                                  >), 
+                                                                ~ctx, ~ep, $A1, $A2, ~r1, atten(~sc0, ~r1)>, 
+                                                               sign(<'ov-hop1', 
+                                                                     h(<
+                                                                        <'ov-root', ~ctx, ~ep, $A0, $A1, 
+                                                                         ~auth, ~sc0>, 
+                                                                        sign(<'ov-root', ~ctx, ~ep, $A0, $A1, 
+                                                                              ~auth, ~sc0>,
+                                                                             ~sk0)
+                                                                       >), 
+                                                                     ~ctx, ~ep, $A1, $A2, ~r1, 
+                                                                     atten(~sc0, ~r1)>,
+                                                                    ~sk)
+                                                              >), 
+                                                            ~n1, 'g'^kdf_eph(~rx, ~sk), 'g'^kdf_eph(~ry, ~sk2)
+                                                           >),
+                                                  <'s2c', 'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                                                   h(<<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, 
+                                                      sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>,
+                                                           ~sk0), 
+                                                      <'ov-hop1', 
+                                                       h(<<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, 
+                                                          sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>,
+                                                               ~sk0)
+                                                         >), 
+                                                       ~ctx, ~ep, $A1, $A2, ~r1, atten(~sc0, ~r1)>, 
+                                                      sign(<'ov-hop1', 
+                                                            h(<<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, 
+                                                               sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, 
+                                                                     ~sc0>,
+                                                                    ~sk0)
+                                                              >), 
+                                                            ~ctx, ~ep, $A1, $A2, ~r1, atten(~sc0, ~r1)>,
+                                                           ~sk)
+                                                     >), 
+                                                   ~n1, 'g'^kdf_eph(~rx, ~sk), 'g'^kdf_eph(~ry, ~sk2)>)
+                                         ) @ #vk.34 )
+                                    case Callee_Recv_M1_Send_M2
+                                    solve( !KU( h(<<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, 
+                                                   sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, ~sk0)>)
+                                           ) @ #vk.39 )
+                                      case Caller_Send_M1
+                                      solve( !KU( atten(~sc0, ~r1) ) @ #vk.41 )
+                                        case Caller_Send_M1
+                                        solve( !KU( 'g'^kdf_eph(~ry, ~sk2) ) @ #vk.36 )
+                                          case Callee_Recv_M1_Send_M2
+                                          solve( !KU( 'g'^kdf_eph(~rx, ~sk) ) @ #vk.42 )
+                                            case Caller_Send_M1
+                                            SOLVED // trace found
+                                          qed
+                                        qed
+                                      qed
+                                    qed
+                                  qed
+                                qed
+                              qed
+                            qed
+                          qed
+                        qed
+                      qed
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      qed
+    qed
+  qed
+qed
+
+lemma origin_authority_integrity:
+  all-traces
+  "∀ A2 A0 A1 ctx ep auth sc0 sc1 #i.
+    ((VerifierAccept( A2, A0, A1, ctx, ep, auth, sc0, sc1 ) @ #i) ∧
+     (¬(∃ #r. RevealLtk( A0 ) @ #r))) ⇒
+    (∃ #j. (OriginIssue( A0, A1, ctx, ep, auth, sc0 ) @ #j) ∧ (#j < #i))"
+/*
+guarded formula characterizing all counter-examples:
+"∃ A2 A0 A1 ctx ep auth sc0 sc1 #i.
+  (VerifierAccept( A2, A0, A1, ctx, ep, auth, sc0, sc1 ) @ #i)
+ ∧
+  (∀ #r. (RevealLtk( A0 ) @ #r) ⇒ ⊥) ∧
+  (∀ #j. (OriginIssue( A0, A1, ctx, ep, auth, sc0 ) @ #j) ⇒ ¬(#j < #i))"
+*/
+simplify
+solve( CalleeState2( $A2, $A1, $A0, ctx, ep, auth, sc0, sc1, n1, ~ry, gx,
+                     gy, tr, sk_sess, kappa
+       ) ▶₀ #i )
+  case Callee_Recv_M1_Send_M2
+  solve( !Pk( $A1, pk(x) ) ▶₂ #i )
+    case Register_Agent
+    solve( !EpochActive( $A0, ~ctx, ~ep ) ▶₃ #i )
+      case Origin_Issue_Root
+      solve( splitEqs(1) )
+        case split_case_1
+        solve( !KU( sign(<'ov-m3', 'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                          h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                             sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk), 
+                             <'ov-hop1', 
+                              h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                 sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                              ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                             sign(<'ov-hop1', 
+                                   h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                      sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                   ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>,
+                                  ~sk.1)
+                            >), 
+                          n1, gx, 'g'^kdf_eph(~ry, ~sk2)>,
+                         ~sk.1)
+               ) @ #vk.1 )
+          case Caller_Recv_M2_Send_M3
+          by contradiction /* non-normal terms */
+        next
+          case c_sign
+          solve( !KU( ~sk.1 ) @ #vk.45 )
+            case Reveal_Ltk
+            solve( !KU( sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)
+                   ) @ #vk.31 )
+              case Origin_Issue_Root
+              by contradiction /* from formulas */
+            next
+              case c_sign
+              solve( !KU( ~sk ) @ #vk.52 )
+                case Reveal_Ltk
+                by contradiction /* from formulas */
+              qed
+            qed
+          qed
+        qed
+      next
+        case split_case_2
+        solve( !KU( sign(<'ov-m3', 'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                          h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                             sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk), 
+                             <'ov-hop1', 
+                              h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                 sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                              ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                             sign(<'ov-hop1', 
+                                   h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                      sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                   ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>,
+                                  ~sk.1)
+                            >), 
+                          n1, x^x.1, 'g'^kdf_eph(~ry, ~sk2)>,
+                         ~sk.1)
+               ) @ #vk.1 )
+          case Caller_Recv_M2_Send_M3
+          solve( !KU( sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk.1)
+                 ) @ #vk.25 )
+            case Origin_Issue_Root
+            by contradiction /* from formulas */
+          next
+            case c_sign
+            solve( !KU( ~sk.1 ) @ #vk.43 )
+              case Reveal_Ltk
+              by contradiction /* from formulas */
+            qed
+          qed
+        next
+          case c_sign
+          solve( !KU( ~sk.1 ) @ #vk.45 )
+            case Reveal_Ltk
+            solve( !KU( sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)
+                   ) @ #vk.31 )
+              case Origin_Issue_Root
+              by contradiction /* from formulas */
+            next
+              case c_sign
+              solve( !KU( ~sk ) @ #vk.52 )
+                case Reveal_Ltk
+                by contradiction /* from formulas */
+              qed
+            qed
+          qed
+        qed
+      next
+        case split_case_3
+        solve( !KU( sign(<'ov-m3', 'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                          h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                             sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk), 
+                             <'ov-hop1', 
+                              h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                 sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                              ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                             sign(<'ov-hop1', 
+                                   h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                      sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                   ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>,
+                                  ~sk.1)
+                            >), 
+                          n1, DH_neutral, 'g'^kdf_eph(~ry, ~sk2)>,
+                         ~sk.1)
+               ) @ #vk.1 )
+          case c_sign
+          solve( !KU( ~sk.1 ) @ #vk.45 )
+            case Reveal_Ltk
+            solve( !KU( sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)
+                   ) @ #vk.31 )
+              case Origin_Issue_Root
+              by contradiction /* from formulas */
+            next
+              case c_sign
+              solve( !KU( ~sk ) @ #vk.52 )
+                case Reveal_Ltk
+                by contradiction /* from formulas */
+              qed
+            qed
+          qed
+        qed
+      qed
+    qed
+  qed
+qed
+
+lemma scope_monotonicity:
+  all-traces
+  "∀ A2 A0 A1 ctx ep auth sc0 sc1 #i.
+    ((VerifierAccept( A2, A0, A1, ctx, ep, auth, sc0, sc1 ) @ #i) ∧
+     (¬(∃ #r. RevealLtk( A0 ) @ #r))) ⇒
+    (∃ r1 #j.
+      ((OriginIssue( A0, A1, ctx, ep, auth, sc0 ) @ #j) ∧
+       (sc1 = atten(sc0, r1))) ∧
+      (#j < #i))"
+/*
+guarded formula characterizing all counter-examples:
+"∃ A2 A0 A1 ctx ep auth sc0 sc1 #i.
+  (VerifierAccept( A2, A0, A1, ctx, ep, auth, sc0, sc1 ) @ #i)
+ ∧
+  (∀ #r. (RevealLtk( A0 ) @ #r) ⇒ ⊥) ∧
+  (∀ r1 #j.
+    (OriginIssue( A0, A1, ctx, ep, auth, sc0 ) @ #j) ∧ (sc1 = atten(sc0, r1))
+   ⇒
+    ¬(#j < #i))"
+*/
+simplify
+solve( CalleeState2( $A2, $A1, $A0, ctx, ep, auth, sc0, sc1, n1, ~ry, gx,
+                     gy, tr, sk_sess, kappa
+       ) ▶₀ #i )
+  case Callee_Recv_M1_Send_M2
+  solve( !Pk( $A1, pk(x) ) ▶₂ #i )
+    case Register_Agent
+    solve( !EpochActive( $A0, ~ctx, ~ep ) ▶₃ #i )
+      case Origin_Issue_Root
+      solve( splitEqs(1) )
+        case split_case_1
+        solve( !KU( sign(<'ov-m3', 'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                          h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                             sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk), 
+                             <'ov-hop1', 
+                              h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                 sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                              ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                             sign(<'ov-hop1', 
+                                   h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                      sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                   ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>,
+                                  ~sk.1)
+                            >), 
+                          n1, gx, 'g'^kdf_eph(~ry, ~sk2)>,
+                         ~sk.1)
+               ) @ #vk.1 )
+          case Caller_Recv_M2_Send_M3
+          by contradiction /* non-normal terms */
+        next
+          case c_sign
+          solve( !KU( ~sk.1 ) @ #vk.45 )
+            case Reveal_Ltk
+            solve( !KU( sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)
+                   ) @ #vk.31 )
+              case Origin_Issue_Root
+              by contradiction /* from formulas */
+            next
+              case c_sign
+              solve( !KU( ~sk ) @ #vk.52 )
+                case Reveal_Ltk
+                by contradiction /* from formulas */
+              qed
+            qed
+          qed
+        qed
+      next
+        case split_case_2
+        solve( !KU( sign(<'ov-m3', 'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                          h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                             sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk), 
+                             <'ov-hop1', 
+                              h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                 sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                              ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                             sign(<'ov-hop1', 
+                                   h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                      sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                   ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>,
+                                  ~sk.1)
+                            >), 
+                          n1, x^x.1, 'g'^kdf_eph(~ry, ~sk2)>,
+                         ~sk.1)
+               ) @ #vk.1 )
+          case Caller_Recv_M2_Send_M3
+          solve( !KU( sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk.1)
+                 ) @ #vk.25 )
+            case Origin_Issue_Root
+            by contradiction /* from formulas */
+          next
+            case c_sign
+            solve( !KU( ~sk.1 ) @ #vk.43 )
+              case Reveal_Ltk
+              by contradiction /* from formulas */
+            qed
+          qed
+        next
+          case c_sign
+          solve( !KU( ~sk.1 ) @ #vk.45 )
+            case Reveal_Ltk
+            solve( !KU( sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)
+                   ) @ #vk.31 )
+              case Origin_Issue_Root
+              by contradiction /* from formulas */
+            next
+              case c_sign
+              solve( !KU( ~sk ) @ #vk.52 )
+                case Reveal_Ltk
+                by contradiction /* from formulas */
+              qed
+            qed
+          qed
+        qed
+      next
+        case split_case_3
+        solve( !KU( sign(<'ov-m3', 'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                          h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                             sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk), 
+                             <'ov-hop1', 
+                              h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                 sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                              ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                             sign(<'ov-hop1', 
+                                   h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                      sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                   ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>,
+                                  ~sk.1)
+                            >), 
+                          n1, DH_neutral, 'g'^kdf_eph(~ry, ~sk2)>,
+                         ~sk.1)
+               ) @ #vk.1 )
+          case c_sign
+          solve( !KU( ~sk.1 ) @ #vk.45 )
+            case Reveal_Ltk
+            solve( !KU( sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)
+                   ) @ #vk.31 )
+              case Origin_Issue_Root
+              by contradiction /* from formulas */
+            next
+              case c_sign
+              solve( !KU( ~sk ) @ #vk.52 )
+                case Reveal_Ltk
+                by contradiction /* from formulas */
+              qed
+            qed
+          qed
+        qed
+      qed
+    qed
+  qed
+qed
+
+lemma context_binding:
+  all-traces
+  "∀ A2 A1 A0 ctx ep auth sc0 sc1 n1 sk tr #i.
+    (((CalleeCommit( A2, A1, A0, ctx, ep, auth, sc0, sc1, n1, sk, tr
+       ) @ #i) ∧
+      (¬(∃ #r. RevealLtk( A0 ) @ #r))) ∧
+     (¬(∃ #r. RevealLtk( A1 ) @ #r))) ⇒
+    ((∃ #j. (OriginIssue( A0, A1, ctx, ep, auth, sc0 ) @ #j) ∧ (#j < #i)) ∧
+     (∃ #k.
+       (CallerCommit( A1, A2, A0, ctx, ep, auth, sc0, sc1, n1, sk, tr ) @ #k) ∧
+       (#k < #i)))"
+/*
+guarded formula characterizing all counter-examples:
+"∃ A2 A1 A0 ctx ep auth sc0 sc1 n1 sk tr #i.
+  (CalleeCommit( A2, A1, A0, ctx, ep, auth, sc0, sc1, n1, sk, tr ) @ #i)
+ ∧
+  (∀ #r. (RevealLtk( A0 ) @ #r) ⇒ ⊥) ∧
+  (∀ #r. (RevealLtk( A1 ) @ #r) ⇒ ⊥) ∧
+  (((∀ #j. (OriginIssue( A0, A1, ctx, ep, auth, sc0 ) @ #j) ⇒ ¬(#j < #i)) ∨
+    (∀ #k.
+      (CallerCommit( A1, A2, A0, ctx, ep, auth, sc0, sc1, n1, sk, tr ) @ #k)
+     ⇒
+      ¬(#k < #i))))"
+*/
+simplify
+solve( (∀ #j.
+         (OriginIssue( $A0, $A1, ctx, ep, auth, sc0 ) @ #j) ⇒ ¬(#j < #i))  ∥
+       (∀ #k.
+         (CallerCommit( $A1, $A2, $A0, ctx, ep, auth, sc0, sc1, n1, sk, tr ) @ #k)
+        ⇒
+         ¬(#k < #i)) )
+  case case_1
+  solve( CalleeState2( $A2, $A1, $A0, ctx, ep, auth, sc0, sc1, n1, ~ry, gx,
+                       gy, tr, sk, kappa
+         ) ▶₀ #i )
+    case Callee_Recv_M1_Send_M2
+    solve( !Pk( $A1, pk(x) ) ▶₂ #i )
+      case Register_Agent
+      solve( !EpochActive( $A0, ~ctx, ~ep ) ▶₃ #i )
+        case Origin_Issue_Root
+        solve( splitEqs(1) )
+          case split_case_1
+          solve( !KU( sign(<'ov-m3', 'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                            h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                               sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk), 
+                               <'ov-hop1', 
+                                h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                   sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                               sign(<'ov-hop1', 
+                                     h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                        sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                     ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>,
+                                    ~sk.1)
+                              >), 
+                            n1, gx, 'g'^kdf_eph(~ry, ~sk2)>,
+                           ~sk.1)
+                 ) @ #vk.1 )
+            case Caller_Recv_M2_Send_M3
+            by contradiction /* non-normal terms */
+          next
+            case c_sign
+            solve( !KU( ~sk.1 ) @ #vk.45 )
+              case Reveal_Ltk
+              by contradiction /* from formulas */
+            qed
+          qed
+        next
+          case split_case_2
+          solve( !KU( sign(<'ov-m3', 'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                            h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                               sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk), 
+                               <'ov-hop1', 
+                                h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                   sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                               sign(<'ov-hop1', 
+                                     h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                        sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                     ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>,
+                                    ~sk.1)
+                              >), 
+                            n1, x^x.1, 'g'^kdf_eph(~ry, ~sk2)>,
+                           ~sk.1)
+                 ) @ #vk.1 )
+            case Caller_Recv_M2_Send_M3
+            solve( !KU( sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk.1)
+                   ) @ #vk.25 )
+              case Origin_Issue_Root
+              by contradiction /* from formulas */
+            next
+              case c_sign
+              solve( !KU( ~sk.1 ) @ #vk.43 )
+                case Reveal_Ltk
+                by contradiction /* from formulas */
+              qed
+            qed
+          next
+            case c_sign
+            solve( !KU( ~sk.1 ) @ #vk.45 )
+              case Reveal_Ltk
+              by contradiction /* from formulas */
+            qed
+          qed
+        next
+          case split_case_3
+          solve( !KU( sign(<'ov-m3', 'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                            h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                               sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk), 
+                               <'ov-hop1', 
+                                h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                   sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                               sign(<'ov-hop1', 
+                                     h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                        sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                     ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>,
+                                    ~sk.1)
+                              >), 
+                            n1, DH_neutral, 'g'^kdf_eph(~ry, ~sk2)>,
+                           ~sk.1)
+                 ) @ #vk.1 )
+            case c_sign
+            solve( !KU( ~sk.1 ) @ #vk.45 )
+              case Reveal_Ltk
+              by contradiction /* from formulas */
+            qed
+          qed
+        qed
+      qed
+    qed
+  qed
+next
+  case case_2
+  solve( CalleeState2( $A2, $A1, $A0, ctx, ep, auth, sc0, sc1, n1, ~ry, gx,
+                       gy, tr, sk, kappa
+         ) ▶₀ #i )
+    case Callee_Recv_M1_Send_M2
+    solve( !Pk( $A1, pk(x) ) ▶₂ #i )
+      case Register_Agent
+      solve( !EpochActive( $A0, ~ctx, ~ep ) ▶₃ #i )
+        case Origin_Issue_Root
+        solve( splitEqs(1) )
+          case split_case_1
+          solve( !KU( sign(<'ov-m3', 'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                            h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                               sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk), 
+                               <'ov-hop1', 
+                                h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                   sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                               sign(<'ov-hop1', 
+                                     h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                        sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                     ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>,
+                                    ~sk.1)
+                              >), 
+                            n1, gx, 'g'^kdf_eph(~ry, ~sk2)>,
+                           ~sk.1)
+                 ) @ #vk.1 )
+            case Caller_Recv_M2_Send_M3
+            by contradiction /* non-normal terms */
+          next
+            case c_sign
+            solve( !KU( ~sk.1 ) @ #vk.45 )
+              case Reveal_Ltk
+              by contradiction /* from formulas */
+            qed
+          qed
+        next
+          case split_case_2
+          solve( !KU( sign(<'ov-m3', 'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                            h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                               sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk), 
+                               <'ov-hop1', 
+                                h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                   sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                               sign(<'ov-hop1', 
+                                     h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                        sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                     ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>,
+                                    ~sk.1)
+                              >), 
+                            n1, x^x.1, 'g'^kdf_eph(~ry, ~sk2)>,
+                           ~sk.1)
+                 ) @ #vk.1 )
+            case Caller_Recv_M2_Send_M3
+            by contradiction /* from formulas */
+          next
+            case c_sign
+            solve( !KU( ~sk.1 ) @ #vk.45 )
+              case Reveal_Ltk
+              by contradiction /* from formulas */
+            qed
+          qed
+        next
+          case split_case_3
+          solve( !KU( sign(<'ov-m3', 'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                            h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                               sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk), 
+                               <'ov-hop1', 
+                                h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                   sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                               sign(<'ov-hop1', 
+                                     h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                        sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                     ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>,
+                                    ~sk.1)
+                              >), 
+                            n1, DH_neutral, 'g'^kdf_eph(~ry, ~sk2)>,
+                           ~sk.1)
+                 ) @ #vk.1 )
+            case c_sign
+            solve( !KU( ~sk.1 ) @ #vk.45 )
+              case Reveal_Ltk
+              by contradiction /* from formulas */
+            qed
+          qed
+        qed
+      qed
+    qed
+  qed
+qed
+
+lemma auth_injective_callee:
+  all-traces
+  "∀ A2 A1 A0 ctx ep auth sc0 sc1 n1 sk tr #i.
+    ((CalleeCommit( A2, A1, A0, ctx, ep, auth, sc0, sc1, n1, sk, tr ) @ #i) ∧
+     (¬(∃ #r. RevealLtk( A1 ) @ #r))) ⇒
+    ((∃ #j.
+       (CallerRunning( A1, A2, A0, ctx, ep, auth, sc0, sc1, sk, tr ) @ #j) ∧
+       (#j < #i)) ∧
+     (¬(∃ A2p A0p ctxp epp authp sc0p sc1p n1p #i2.
+         (CalleeCommit( A2p, A1, A0p, ctxp, epp, authp, sc0p, sc1p, n1p, sk, tr
+          ) @ #i2) ∧
+         (¬(#i2 = #i)))))"
+/*
+guarded formula characterizing all counter-examples:
+"∃ A2 A1 A0 ctx ep auth sc0 sc1 n1 sk tr #i.
+  (CalleeCommit( A2, A1, A0, ctx, ep, auth, sc0, sc1, n1, sk, tr ) @ #i)
+ ∧
+  (∀ #r. (RevealLtk( A1 ) @ #r) ⇒ ⊥) ∧
+  (((∀ #j.
+      (CallerRunning( A1, A2, A0, ctx, ep, auth, sc0, sc1, sk, tr ) @ #j)
+     ⇒
+      ¬(#j < #i)) ∨
+    (∃ A2p A0p ctxp epp authp sc0p sc1p n1p #i2.
+      (CalleeCommit( A2p, A1, A0p, ctxp, epp, authp, sc0p, sc1p, n1p, sk, tr
+       ) @ #i2)
+     ∧
+      ¬(#i2 = #i))))"
+*/
+simplify
+solve( (∀ #j.
+         (CallerRunning( $A1, $A2, $A0, ctx, ep, auth, sc0, sc1, sk, tr ) @ #j)
+        ⇒
+         ¬(#j < #i))  ∥
+       (∃ A2p A0p ctxp epp authp sc0p sc1p n1p #i2.
+         (CalleeCommit( A2p, $A1, A0p, ctxp, epp, authp, sc0p, sc1p, n1p, sk, tr
+          ) @ #i2)
+        ∧
+         ¬(#i2 = #i)) )
+  case case_1
+  solve( CalleeState2( $A2, $A1, $A0, ctx, ep, auth, sc0, sc1, n1, ~ry, gx,
+                       gy, tr, sk, kappa
+         ) ▶₀ #i )
+    case Callee_Recv_M1_Send_M2
+    solve( !Pk( $A1, pk(x) ) ▶₂ #i )
+      case Register_Agent
+      solve( !EpochActive( $A0, ~ctx, ~ep ) ▶₃ #i )
+        case Origin_Issue_Root
+        solve( splitEqs(1) )
+          case split_case_1
+          solve( !KU( sign(<'ov-m3', 'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                            h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                               sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk), 
+                               <'ov-hop1', 
+                                h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                   sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                               sign(<'ov-hop1', 
+                                     h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                        sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                     ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>,
+                                    ~sk.1)
+                              >), 
+                            n1, gx, 'g'^kdf_eph(~ry, ~sk2)>,
+                           ~sk.1)
+                 ) @ #vk.1 )
+            case Caller_Recv_M2_Send_M3
+            by contradiction /* non-normal terms */
+          next
+            case c_sign
+            solve( !KU( ~sk.1 ) @ #vk.45 )
+              case Reveal_Ltk
+              by contradiction /* from formulas */
+            qed
+          qed
+        next
+          case split_case_2
+          solve( !KU( sign(<'ov-m3', 'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                            h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                               sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk), 
+                               <'ov-hop1', 
+                                h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                   sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                               sign(<'ov-hop1', 
+                                     h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                        sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                     ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>,
+                                    ~sk.1)
+                              >), 
+                            n1, x^x.1, 'g'^kdf_eph(~ry, ~sk2)>,
+                           ~sk.1)
+                 ) @ #vk.1 )
+            case Caller_Recv_M2_Send_M3
+            by contradiction /* from formulas */
+          next
+            case c_sign
+            solve( !KU( ~sk.1 ) @ #vk.45 )
+              case Reveal_Ltk
+              by contradiction /* from formulas */
+            qed
+          qed
+        next
+          case split_case_3
+          solve( !KU( sign(<'ov-m3', 'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                            h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                               sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk), 
+                               <'ov-hop1', 
+                                h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                   sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                               sign(<'ov-hop1', 
+                                     h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                        sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                     ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>,
+                                    ~sk.1)
+                              >), 
+                            n1, DH_neutral, 'g'^kdf_eph(~ry, ~sk2)>,
+                           ~sk.1)
+                 ) @ #vk.1 )
+            case c_sign
+            solve( !KU( ~sk.1 ) @ #vk.45 )
+              case Reveal_Ltk
+              by contradiction /* from formulas */
+            qed
+          qed
+        qed
+      qed
+    qed
+  qed
+next
+  case case_2
+  solve( (#i2 < #i)  ∥ (#i < #i2) )
+    case case_1
+    solve( CalleeState2( $A2, $A1, $A0, ctx, ep, auth, sc0, sc1, n1, ~ry, gx,
+                         gy, tr, sk, kappa
+           ) ▶₀ #i )
+      case Callee_Recv_M1_Send_M2
+      solve( !Pk( $A1, pk(x) ) ▶₂ #i )
+        case Register_Agent
+        solve( !EpochActive( $A0, ~ctx, ~ep ) ▶₃ #i )
+          case Origin_Issue_Root
+          solve( CalleeState2( $A2.1, $A1, $A0.1, ctxp, epp, authp, sc0p, sc1p,
+                               n1p, ~ry.1, gx.1, gy,
+                               <'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                                h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                   sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk), 
+                                   <'ov-hop1', 
+                                    h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                       sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                    ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                                   sign(<'ov-hop1', 
+                                         h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                            sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                         ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>,
+                                        ~sk.1)
+                                  >), 
+                                n1, gx, 'g'^kdf_eph(~ry, ~sk2)>,
+                               kdf_sess(z,
+                                        <'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                                         h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                            sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk), 
+                                            <'ov-hop1', 
+                                             h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                                sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                             ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                                            sign(<'ov-hop1', 
+                                                  h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                                     sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)
+                                                    >), 
+                                                  ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>,
+                                                 ~sk.1)
+                                           >), 
+                                         n1, gx, 'g'^kdf_eph(~ry, ~sk2)>),
+                               kappa
+                 ) ▶₀ #i2 )
+            case Callee_Recv_M1_Send_M2
+            by contradiction /* cyclic */
+          qed
+        qed
+      qed
+    qed
+  next
+    case case_2
+    solve( CalleeState2( $A2, $A1, $A0, ctx, ep, auth, sc0, sc1, n1, ~ry, gx,
+                         gy, tr, sk, kappa
+           ) ▶₀ #i )
+      case Callee_Recv_M1_Send_M2
+      solve( !Pk( $A1, pk(x) ) ▶₂ #i )
+        case Register_Agent
+        solve( !EpochActive( $A0, ~ctx, ~ep ) ▶₃ #i )
+          case Origin_Issue_Root
+          solve( CalleeState2( $A2.1, $A1, $A0.1, ctxp, epp, authp, sc0p, sc1p,
+                               n1p, ~ry.1, gx.1, gy,
+                               <'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                                h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                   sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk), 
+                                   <'ov-hop1', 
+                                    h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                       sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                    ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                                   sign(<'ov-hop1', 
+                                         h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                            sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                         ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>,
+                                        ~sk.1)
+                                  >), 
+                                n1, gx, 'g'^kdf_eph(~ry, ~sk2)>,
+                               kdf_sess(z,
+                                        <'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                                         h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                            sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk), 
+                                            <'ov-hop1', 
+                                             h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                                sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                             ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                                            sign(<'ov-hop1', 
+                                                  h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                                     sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)
+                                                    >), 
+                                                  ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>,
+                                                 ~sk.1)
+                                           >), 
+                                         n1, gx, 'g'^kdf_eph(~ry, ~sk2)>),
+                               kappa
+                 ) ▶₀ #i2 )
+            case Callee_Recv_M1_Send_M2
+            by contradiction /* cyclic */
+          qed
+        qed
+      qed
+    qed
+  qed
+qed
+
+lemma auth_injective_caller:
+  all-traces
+  "∀ A1 A2 A0 ctx ep auth sc0 sc1 n1 sk tr #i.
+    ((CallerCommit( A1, A2, A0, ctx, ep, auth, sc0, sc1, n1, sk, tr ) @ #i) ∧
+     (¬(∃ #r. RevealLtk( A2 ) @ #r))) ⇒
+    ((∃ #j.
+       (CalleeRunning( A2, A1, A0, ctx, ep, auth, sc0, sc1, sk, tr ) @ #j) ∧
+       (#j < #i)) ∧
+     (¬(∃ A1p A0p ctxp epp authp sc0p sc1p n1p #i2.
+         (CallerCommit( A1p, A2, A0p, ctxp, epp, authp, sc0p, sc1p, n1p, sk, tr
+          ) @ #i2) ∧
+         (¬(#i2 = #i)))))"
+/*
+guarded formula characterizing all counter-examples:
+"∃ A1 A2 A0 ctx ep auth sc0 sc1 n1 sk tr #i.
+  (CallerCommit( A1, A2, A0, ctx, ep, auth, sc0, sc1, n1, sk, tr ) @ #i)
+ ∧
+  (∀ #r. (RevealLtk( A2 ) @ #r) ⇒ ⊥) ∧
+  (((∀ #j.
+      (CalleeRunning( A2, A1, A0, ctx, ep, auth, sc0, sc1, sk, tr ) @ #j)
+     ⇒
+      ¬(#j < #i)) ∨
+    (∃ A1p A0p ctxp epp authp sc0p sc1p n1p #i2.
+      (CallerCommit( A1p, A2, A0p, ctxp, epp, authp, sc0p, sc1p, n1p, sk, tr
+       ) @ #i2)
+     ∧
+      ¬(#i2 = #i))))"
+*/
+simplify
+solve( (∀ #j.
+         (CalleeRunning( $A2, $A1, $A0, ctx, ep, auth, sc0, sc1,
+                         kdf_sess(z, <'ov-tr', $A0, $A1, $A2, ctx, ep, h_chain, ~n1, gx, gy>),
+                         <'ov-tr', $A0, $A1, $A2, ctx, ep, h_chain, ~n1, gx, gy>
+          ) @ #j)
+        ⇒
+         ¬(#j < #i))  ∥
+       (∃ A1p A0p ctxp epp authp sc0p sc1p n1p #i2.
+         (CallerCommit( A1p, $A2, A0p, ctxp, epp, authp, sc0p, sc1p, n1p,
+                        kdf_sess(z, <'ov-tr', $A0, $A1, $A2, ctx, ep, h_chain, ~n1, gx, gy>),
+                        <'ov-tr', $A0, $A1, $A2, ctx, ep, h_chain, ~n1, gx, gy>
+          ) @ #i2)
+        ∧
+         ¬(#i2 = #i)) )
+  case case_1
+  solve( CallerState1( $A1, $A2, $A0, ctx, ep, auth, sc0, sc1, h_chain,
+                       ~n1, ~rx, gx
+         ) ▶₀ #i )
+    case Caller_Send_M1
+    solve( !Ltk( $A1, ~sk1.1 ) ▶₂ #i )
+      case Register_Agent
+      solve( !Pk( $A2, pk(x) ) ▶₃ #i )
+        case Register_Agent
+        solve( !KU( sign(<'ov-m2', 'ov-tr', $A0, $A1, $A2, ctx, ep, 
+                          h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, 
+                             sign(<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, ~sk), 
+                             <'ov-hop1', 
+                              h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, 
+                                 sign(<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                              ctx, ep, $A1, $A2, ~r1, atten(sc0, ~r1)>, 
+                             sign(<'ov-hop1', 
+                                   h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, 
+                                      sign(<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                   ctx, ep, $A1, $A2, ~r1, atten(sc0, ~r1)>,
+                                  ~sk1)
+                            >), 
+                          ~n1, 'g'^kdf_eph(~rx, ~sk1), gy>,
+                         ~sk.1)
+               ) @ #vk.3 )
+          case Callee_Recv_M1_Send_M2
+          by contradiction /* from formulas */
+        next
+          case c_sign
+          solve( !KU( ~sk.1 ) @ #vk.26 )
+            case Reveal_Ltk
+            by contradiction /* from formulas */
+          qed
+        qed
+      qed
+    qed
+  qed
+next
+  case case_2
+  solve( (#i2 < #i)  ∥ (#i < #i2) )
+    case case_1
+    solve( CallerState1( $A1, $A2, $A0, ctx, ep, auth, sc0, sc1, h_chain,
+                         ~n1, ~rx, gx
+           ) ▶₀ #i )
+      case Caller_Send_M1
+      solve( !Ltk( $A1, ~sk1.1 ) ▶₂ #i )
+        case Register_Agent
+        solve( !Pk( $A2, pk(x) ) ▶₃ #i )
+          case Register_Agent
+          solve( CallerState1( $A1, $A2, $A0, ctx, ep, authp, sc0p, sc1p,
+                               h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, 
+                                  sign(<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, ~sk), 
+                                  <'ov-hop1', 
+                                   h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, 
+                                      sign(<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                   ctx, ep, $A1, $A2, ~r1, atten(sc0, ~r1)>, 
+                                  sign(<'ov-hop1', 
+                                        h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, 
+                                           sign(<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                        ctx, ep, $A1, $A2, ~r1, atten(sc0, ~r1)>,
+                                       ~sk1)
+                                 >),
+                               ~n1, ~rx.1, 'g'^kdf_eph(~rx, ~sk1)
+                 ) ▶₀ #i2 )
+            case Caller_Send_M1
+            by contradiction /* cyclic */
+          qed
+        qed
+      qed
+    qed
+  next
+    case case_2
+    solve( CallerState1( $A1, $A2, $A0, ctx, ep, auth, sc0, sc1, h_chain,
+                         ~n1, ~rx, gx
+           ) ▶₀ #i )
+      case Caller_Send_M1
+      solve( !Ltk( $A1, ~sk1.1 ) ▶₂ #i )
+        case Register_Agent
+        solve( !Pk( $A2, pk(x) ) ▶₃ #i )
+          case Register_Agent
+          solve( CallerState1( $A1, $A2, $A0, ctx, ep, authp, sc0p, sc1p,
+                               h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, 
+                                  sign(<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, ~sk), 
+                                  <'ov-hop1', 
+                                   h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, 
+                                      sign(<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                   ctx, ep, $A1, $A2, ~r1, atten(sc0, ~r1)>, 
+                                  sign(<'ov-hop1', 
+                                        h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, 
+                                           sign(<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                        ctx, ep, $A1, $A2, ~r1, atten(sc0, ~r1)>,
+                                       ~sk1)
+                                 >),
+                               ~n1, ~rx.1, 'g'^kdf_eph(~rx, ~sk1)
+                 ) ▶₀ #i2 )
+            case Caller_Send_M1
+            by contradiction /* cyclic */
+          qed
+        qed
+      qed
+    qed
+  qed
+qed
+
+lemma sk_secrecy_caller:
+  all-traces
+  "∀ A1 A2 n1 sk #i.
+    ((((SessKeyCaller( A1, A2, n1, sk ) @ #i) ∧
+       (¬(∃ #r. RevealLtk( A1 ) @ #r))) ∧
+      (¬(∃ #r. RevealLtk( A2 ) @ #r))) ∧
+     (¬(∃ P Q n #r. RevealSK( P, Q, n, sk ) @ #r))) ⇒
+    (¬(∃ #m. K( sk ) @ #m))"
+/*
+guarded formula characterizing all counter-examples:
+"∃ A1 A2 n1 sk #i.
+  (SessKeyCaller( A1, A2, n1, sk ) @ #i)
+ ∧
+  (∀ #r. (RevealLtk( A1 ) @ #r) ⇒ ⊥) ∧
+  (∀ #r. (RevealLtk( A2 ) @ #r) ⇒ ⊥) ∧
+  (∀ P Q n #r. (RevealSK( P, Q, n, sk ) @ #r) ⇒ ⊥) ∧
+  (∃ #m. (K( sk ) @ #m))"
+*/
+simplify
+solve( CallerState1( $A1, $A2, $A0, ctx, ep, auth, sc0, sc1, h_chain,
+                     ~n1, ~rx, gx
+       ) ▶₀ #i )
+  case Caller_Send_M1
+  solve( !Ltk( $A1, ~sk1.1 ) ▶₂ #i )
+    case Register_Agent
+    solve( !Pk( $A2, pk(x) ) ▶₃ #i )
+      case Register_Agent
+      solve( !KU( sign(<'ov-m2', 'ov-tr', $A0, $A1, $A2, ctx, ep, 
+                        h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, 
+                           sign(<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, ~sk), 
+                           <'ov-hop1', 
+                            h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, 
+                               sign(<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                            ctx, ep, $A1, $A2, ~r1, atten(sc0, ~r1)>, 
+                           sign(<'ov-hop1', 
+                                 h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, 
+                                    sign(<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                 ctx, ep, $A1, $A2, ~r1, atten(sc0, ~r1)>,
+                                ~sk1)
+                          >), 
+                        ~n1, 'g'^kdf_eph(~rx, ~sk1), gy>,
+                       ~sk.1)
+             ) @ #vk.3 )
+        case Callee_Recv_M1_Send_M2
+        solve( !KU( sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)
+               ) @ #vk.24 )
+          case Origin_Issue_Root
+          solve( !KU( kdf_sess('g'^(kdf_eph(~rx, ~sk1)*kdf_eph(~ry, ~sk.1)),
+                               <'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                                h(<<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, 
+                                   sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, ~sk), 
+                                   <'ov-hop1', 
+                                    h(<<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, 
+                                       sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, ~sk)>), 
+                                    ~ctx, ~ep, $A1, $A2, ~r1, atten(~sc0, ~r1)>, 
+                                   sign(<'ov-hop1', 
+                                         h(<<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, 
+                                            sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, ~sk)>), 
+                                         ~ctx, ~ep, $A1, $A2, ~r1, atten(~sc0, ~r1)>,
+                                        ~sk1)
+                                  >), 
+                                ~n1, 'g'^kdf_eph(~rx, ~sk1), 'g'^kdf_eph(~ry, ~sk.1)>)
+                 ) @ #vk.6 )
+            case Reveal_SessKey_case_1
+            by contradiction /* from formulas */
+          next
+            case Reveal_SessKey_case_2
+            by contradiction /* from formulas */
+          next
+            case c_kdf_sess
+            solve( !KU( 'g'^(kdf_eph(~rx, ~sk1)*kdf_eph(~ry, ~sk.1)) ) @ #vk.48 )
+              case Callee_Recv_M1_Send_M2
+              solve( !KU( kdf_eph(~rx, ~sk1) ) @ #vk.53 )
+                case c_kdf_eph
+                solve( !KU( ~rx ) @ #vk.54 )
+                  case Reveal_Eph_Caller
+                  solve( !KU( ~sk1 ) @ #vk.55 )
+                    case Reveal_Ltk
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              qed
+            next
+              case Caller_Send_M1
+              solve( !KU( kdf_eph(~ry, ~sk.1) ) @ #vk.53 )
+                case c_kdf_eph
+                solve( !KU( ~ry ) @ #vk.54 )
+                  case Reveal_Eph_Callee
+                  solve( !KU( ~sk.1 ) @ #vk.55 )
+                    case Reveal_Ltk
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              qed
+            next
+              case c_exp
+              solve( !KU( kdf_eph(~rx, ~sk1) ) @ #vk.55 )
+                case c_kdf_eph
+                solve( !KU( ~rx ) @ #vk.57 )
+                  case Reveal_Eph_Caller
+                  solve( !KU( ~sk1 ) @ #vk.58 )
+                    case Reveal_Ltk
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              qed
+            qed
+          qed
+        next
+          case c_sign
+          solve( !KU( ~sk ) @ #vk.41 )
+            case Reveal_Ltk
+            solve( !KU( kdf_sess('g'^(kdf_eph(~rx, ~sk1)*kdf_eph(~ry, ~sk.1)),
+                                 <'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                                  h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                     sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk), 
+                                     <'ov-hop1', 
+                                      h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                         sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                      ~ctx, ~ep, $A1, $A2, ~r1, atten(sc0, ~r1)>, 
+                                     sign(<'ov-hop1', 
+                                           h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                              sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                           ~ctx, ~ep, $A1, $A2, ~r1, atten(sc0, ~r1)>,
+                                          ~sk1)
+                                    >), 
+                                  ~n1, 'g'^kdf_eph(~rx, ~sk1), 'g'^kdf_eph(~ry, ~sk.1)>)
+                   ) @ #vk.9 )
+              case Reveal_SessKey_case_1
+              by contradiction /* from formulas */
+            next
+              case Reveal_SessKey_case_2
+              by contradiction /* from formulas */
+            next
+              case c_kdf_sess
+              solve( !KU( 'g'^(kdf_eph(~rx, ~sk1)*kdf_eph(~ry, ~sk.1)) ) @ #vk.49 )
+                case Callee_Recv_M1_Send_M2
+                solve( !KU( kdf_eph(~rx, ~sk1) ) @ #vk.54 )
+                  case c_kdf_eph
+                  solve( !KU( ~rx ) @ #vk.55 )
+                    case Reveal_Eph_Caller
+                    solve( !KU( ~sk1 ) @ #vk.56 )
+                      case Reveal_Ltk
+                      by contradiction /* from formulas */
+                    qed
+                  qed
+                qed
+              next
+                case Caller_Send_M1
+                solve( !KU( kdf_eph(~ry, ~sk.1) ) @ #vk.54 )
+                  case c_kdf_eph
+                  solve( !KU( ~ry ) @ #vk.55 )
+                    case Reveal_Eph_Callee
+                    solve( !KU( ~sk.1 ) @ #vk.56 )
+                      case Reveal_Ltk
+                      by contradiction /* from formulas */
+                    qed
+                  qed
+                qed
+              next
+                case c_exp
+                solve( !KU( kdf_eph(~rx, ~sk1) ) @ #vk.56 )
+                  case c_kdf_eph
+                  solve( !KU( ~rx ) @ #vk.58 )
+                    case Reveal_Eph_Caller
+                    solve( !KU( ~sk1 ) @ #vk.59 )
+                      case Reveal_Ltk
+                      by contradiction /* from formulas */
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      next
+        case c_sign
+        solve( !KU( ~sk.1 ) @ #vk.27 )
+          case Reveal_Ltk
+          by contradiction /* from formulas */
+        qed
+      qed
+    qed
+  qed
+qed
+
+lemma sk_secrecy_callee:
+  all-traces
+  "∀ A2 A1 n1 sk #i.
+    ((((SessKeyCallee( A2, A1, n1, sk ) @ #i) ∧
+       (¬(∃ #r. RevealLtk( A1 ) @ #r))) ∧
+      (¬(∃ #r. RevealLtk( A2 ) @ #r))) ∧
+     (¬(∃ P Q n #r. RevealSK( P, Q, n, sk ) @ #r))) ⇒
+    (¬(∃ #m. K( sk ) @ #m))"
+/*
+guarded formula characterizing all counter-examples:
+"∃ A2 A1 n1 sk #i.
+  (SessKeyCallee( A2, A1, n1, sk ) @ #i)
+ ∧
+  (∀ #r. (RevealLtk( A1 ) @ #r) ⇒ ⊥) ∧
+  (∀ #r. (RevealLtk( A2 ) @ #r) ⇒ ⊥) ∧
+  (∀ P Q n #r. (RevealSK( P, Q, n, sk ) @ #r) ⇒ ⊥) ∧
+  (∃ #m. (K( sk ) @ #m))"
+*/
+simplify
+solve( CalleeState2( $A2, $A1, $A0, ctx, ep, auth, sc0, sc1, n1, ~ry, gx,
+                     gy, tr, sk, kappa
+       ) ▶₀ #i )
+  case Callee_Recv_M1_Send_M2
+  solve( !Pk( $A1, pk(x) ) ▶₂ #i )
+    case Register_Agent
+    solve( !EpochActive( $A0, ~ctx, ~ep ) ▶₃ #i )
+      case Origin_Issue_Root
+      solve( splitEqs(1) )
+        case split_case_1
+        solve( !KU( sign(<'ov-m3', 'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                          h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                             sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk), 
+                             <'ov-hop1', 
+                              h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                 sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                              ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                             sign(<'ov-hop1', 
+                                   h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                      sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                   ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>,
+                                  ~sk.1)
+                            >), 
+                          n1, gx, 'g'^kdf_eph(~ry, ~sk2)>,
+                         ~sk.1)
+               ) @ #vk.1 )
+          case Caller_Recv_M2_Send_M3
+          by contradiction /* non-normal terms */
+        next
+          case c_sign
+          solve( !KU( ~sk.1 ) @ #vk.46 )
+            case Reveal_Ltk
+            by contradiction /* from formulas */
+          qed
+        qed
+      next
+        case split_case_2
+        solve( !KU( sign(<'ov-m3', 'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                          h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                             sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk), 
+                             <'ov-hop1', 
+                              h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                 sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                              ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                             sign(<'ov-hop1', 
+                                   h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                      sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                   ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>,
+                                  ~sk.1)
+                            >), 
+                          n1, x^x.1, 'g'^kdf_eph(~ry, ~sk2)>,
+                         ~sk.1)
+               ) @ #vk.1 )
+          case Caller_Recv_M2_Send_M3
+          solve( !KU( sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk.1)
+                 ) @ #vk.26 )
+            case Origin_Issue_Root
+            solve( !KU( kdf_sess('g'^(kdf_eph(~rx, ~sk)*kdf_eph(~ry, ~sk2)),
+                                 <'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                                  h(<<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, 
+                                     sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, ~sk.1), 
+                                     <'ov-hop1', 
+                                      h(<<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, 
+                                         sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, ~sk.1)>), 
+                                      ~ctx, ~ep, $A1, $A2, ~r1, atten(~sc0, ~r1)>, 
+                                     sign(<'ov-hop1', 
+                                           h(<<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, 
+                                              sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, ~sk.1)>), 
+                                           ~ctx, ~ep, $A1, $A2, ~r1, atten(~sc0, ~r1)>,
+                                          ~sk)
+                                    >), 
+                                  ~n1, 'g'^kdf_eph(~rx, ~sk), 'g'^kdf_eph(~ry, ~sk2)>)
+                   ) @ #vk.4 )
+              case Reveal_SessKey_case_1
+              by contradiction /* from formulas */
+            next
+              case Reveal_SessKey_case_2
+              by contradiction /* from formulas */
+            next
+              case c_kdf_sess
+              solve( !KU( 'g'^(kdf_eph(~rx, ~sk)*kdf_eph(~ry, ~sk2)) ) @ #vk.51 )
+                case Callee_Recv_M1_Send_M2
+                solve( !KU( kdf_eph(~rx, ~sk) ) @ #vk.56 )
+                  case c_kdf_eph
+                  solve( !KU( ~rx ) @ #vk.57 )
+                    case Reveal_Eph_Caller
+                    solve( !KU( ~sk ) @ #vk.58 )
+                      case Reveal_Ltk
+                      by contradiction /* from formulas */
+                    qed
+                  qed
+                qed
+              next
+                case Caller_Send_M1
+                solve( !KU( kdf_eph(~ry, ~sk2) ) @ #vk.56 )
+                  case c_kdf_eph
+                  solve( !KU( ~ry ) @ #vk.57 )
+                    case Reveal_Eph_Callee
+                    solve( !KU( ~sk2 ) @ #vk.58 )
+                      case Reveal_Ltk
+                      by contradiction /* from formulas */
+                    qed
+                  qed
+                qed
+              next
+                case c_exp
+                solve( !KU( kdf_eph(~rx, ~sk) ) @ #vk.58 )
+                  case c_kdf_eph
+                  solve( !KU( ~rx ) @ #vk.60 )
+                    case Reveal_Eph_Caller
+                    solve( !KU( ~sk ) @ #vk.61 )
+                      case Reveal_Ltk
+                      by contradiction /* from formulas */
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          next
+            case c_sign
+            solve( !KU( ~sk.1 ) @ #vk.44 )
+              case Reveal_Ltk
+              solve( !KU( kdf_sess('g'^(kdf_eph(~rx, ~sk)*kdf_eph(~ry, ~sk2)),
+                                   <'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                                    h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                       sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk.1), 
+                                       <'ov-hop1', 
+                                        h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                           sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk.1)>), 
+                                        ~ctx, ~ep, $A1, $A2, ~r1, atten(sc0, ~r1)>, 
+                                       sign(<'ov-hop1', 
+                                             h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                                sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk.1)>), 
+                                             ~ctx, ~ep, $A1, $A2, ~r1, atten(sc0, ~r1)>,
+                                            ~sk)
+                                      >), 
+                                    ~n1, 'g'^kdf_eph(~rx, ~sk), 'g'^kdf_eph(~ry, ~sk2)>)
+                     ) @ #vk.7 )
+                case Reveal_SessKey_case_1
+                by contradiction /* from formulas */
+              next
+                case Reveal_SessKey_case_2
+                by contradiction /* from formulas */
+              next
+                case c_kdf_sess
+                solve( !KU( 'g'^(kdf_eph(~rx, ~sk)*kdf_eph(~ry, ~sk2)) ) @ #vk.52 )
+                  case Callee_Recv_M1_Send_M2
+                  solve( !KU( kdf_eph(~rx, ~sk) ) @ #vk.57 )
+                    case c_kdf_eph
+                    solve( !KU( ~rx ) @ #vk.58 )
+                      case Reveal_Eph_Caller
+                      solve( !KU( ~sk ) @ #vk.59 )
+                        case Reveal_Ltk
+                        by contradiction /* from formulas */
+                      qed
+                    qed
+                  qed
+                next
+                  case Caller_Send_M1
+                  solve( !KU( kdf_eph(~ry, ~sk2) ) @ #vk.57 )
+                    case c_kdf_eph
+                    solve( !KU( ~ry ) @ #vk.58 )
+                      case Reveal_Eph_Callee
+                      solve( !KU( ~sk2 ) @ #vk.59 )
+                        case Reveal_Ltk
+                        by contradiction /* from formulas */
+                      qed
+                    qed
+                  qed
+                next
+                  case c_exp
+                  solve( !KU( kdf_eph(~rx, ~sk) ) @ #vk.59 )
+                    case c_kdf_eph
+                    solve( !KU( ~rx ) @ #vk.61 )
+                      case Reveal_Eph_Caller
+                      solve( !KU( ~sk ) @ #vk.62 )
+                        case Reveal_Ltk
+                        by contradiction /* from formulas */
+                      qed
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        next
+          case c_sign
+          solve( !KU( ~sk.1 ) @ #vk.46 )
+            case Reveal_Ltk
+            by contradiction /* from formulas */
+          qed
+        qed
+      next
+        case split_case_3
+        solve( !KU( sign(<'ov-m3', 'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                          h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                             sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk), 
+                             <'ov-hop1', 
+                              h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                 sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                              ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                             sign(<'ov-hop1', 
+                                   h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                      sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                   ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>,
+                                  ~sk.1)
+                            >), 
+                          n1, DH_neutral, 'g'^kdf_eph(~ry, ~sk2)>,
+                         ~sk.1)
+               ) @ #vk.1 )
+          case c_sign
+          solve( !KU( ~sk.1 ) @ #vk.46 )
+            case Reveal_Ltk
+            by contradiction /* from formulas */
+          qed
+        qed
+      qed
+    qed
+  qed
+qed
+
+lemma pfs:
+  all-traces
+  "∀ A2 A1 A0 ctx ep auth sc0 sc1 n1 sk tr #i.
+    ((((((CalleeCommit( A2, A1, A0, ctx, ep, auth, sc0, sc1, n1, sk, tr
+          ) @ #i) ∧
+         (¬(∃ #r. (RevealLtk( A1 ) @ #r) ∧ (#r < #i)))) ∧
+        (¬(∃ #r. (RevealLtk( A2 ) @ #r) ∧ (#r < #i)))) ∧
+       (¬(∃ #r. RevealEphCaller( A1, A2, n1 ) @ #r))) ∧
+      (¬(∃ #r. RevealEphCallee( A2, A1, n1 ) @ #r))) ∧
+     (¬(∃ P Q n #r. RevealSK( P, Q, n, sk ) @ #r))) ⇒
+    (¬(∃ #m. K( sk ) @ #m))"
+/*
+guarded formula characterizing all counter-examples:
+"∃ A2 A1 A0 ctx ep auth sc0 sc1 n1 sk tr #i.
+  (CalleeCommit( A2, A1, A0, ctx, ep, auth, sc0, sc1, n1, sk, tr ) @ #i)
+ ∧
+  (∀ #r. (RevealLtk( A1 ) @ #r) ⇒ ¬(#r < #i)) ∧
+  (∀ #r. (RevealLtk( A2 ) @ #r) ⇒ ¬(#r < #i)) ∧
+  (∀ #r. (RevealEphCaller( A1, A2, n1 ) @ #r) ⇒ ⊥) ∧
+  (∀ #r. (RevealEphCallee( A2, A1, n1 ) @ #r) ⇒ ⊥) ∧
+  (∀ P Q n #r. (RevealSK( P, Q, n, sk ) @ #r) ⇒ ⊥) ∧
+  (∃ #m. (K( sk ) @ #m))"
+*/
+simplify
+solve( CalleeState2( $A2, $A1, $A0, ctx, ep, auth, sc0, sc1, n1, ~ry, gx,
+                     gy, tr, sk, kappa
+       ) ▶₀ #i )
+  case Callee_Recv_M1_Send_M2
+  solve( !Pk( $A1, pk(x) ) ▶₂ #i )
+    case Register_Agent
+    solve( !EpochActive( $A0, ~ctx, ~ep ) ▶₃ #i )
+      case Origin_Issue_Root
+      solve( splitEqs(1) )
+        case split_case_1
+        solve( !KU( sign(<'ov-m3', 'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                          h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                             sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk), 
+                             <'ov-hop1', 
+                              h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                 sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                              ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                             sign(<'ov-hop1', 
+                                   h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                      sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                   ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>,
+                                  ~sk.1)
+                            >), 
+                          n1, gx, 'g'^kdf_eph(~ry, ~sk2)>,
+                         ~sk.1)
+               ) @ #vk.1 )
+          case Caller_Recv_M2_Send_M3
+          by contradiction /* non-normal terms */
+        next
+          case c_sign
+          solve( !KU( ~sk.1 ) @ #vk.46 )
+            case Reveal_Ltk
+            by contradiction /* from formulas */
+          qed
+        qed
+      next
+        case split_case_2
+        solve( !KU( sign(<'ov-m3', 'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                          h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                             sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk), 
+                             <'ov-hop1', 
+                              h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                 sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                              ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                             sign(<'ov-hop1', 
+                                   h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                      sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                   ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>,
+                                  ~sk.1)
+                            >), 
+                          n1, x^x.1, 'g'^kdf_eph(~ry, ~sk2)>,
+                         ~sk.1)
+               ) @ #vk.1 )
+          case Caller_Recv_M2_Send_M3
+          solve( !KU( sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk.1)
+                 ) @ #vk.26 )
+            case Origin_Issue_Root
+            solve( !KU( kdf_sess('g'^(kdf_eph(~rx, ~sk)*kdf_eph(~ry, ~sk2)),
+                                 <'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                                  h(<<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, 
+                                     sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, ~sk.1), 
+                                     <'ov-hop1', 
+                                      h(<<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, 
+                                         sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, ~sk.1)>), 
+                                      ~ctx, ~ep, $A1, $A2, ~r1, atten(~sc0, ~r1)>, 
+                                     sign(<'ov-hop1', 
+                                           h(<<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, 
+                                              sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, ~sk.1)>), 
+                                           ~ctx, ~ep, $A1, $A2, ~r1, atten(~sc0, ~r1)>,
+                                          ~sk)
+                                    >), 
+                                  ~n1, 'g'^kdf_eph(~rx, ~sk), 'g'^kdf_eph(~ry, ~sk2)>)
+                   ) @ #vk.4 )
+              case Reveal_SessKey_case_1
+              by contradiction /* from formulas */
+            next
+              case Reveal_SessKey_case_2
+              by contradiction /* from formulas */
+            next
+              case c_kdf_sess
+              solve( !KU( 'g'^(kdf_eph(~rx, ~sk)*kdf_eph(~ry, ~sk2)) ) @ #vk.51 )
+                case Callee_Recv_M1_Send_M2
+                solve( !KU( kdf_eph(~rx, ~sk) ) @ #vk.56 )
+                  case c_kdf_eph
+                  solve( !KU( ~rx ) @ #vk.57 )
+                    case Reveal_Eph_Caller
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              next
+                case Caller_Send_M1
+                solve( !KU( kdf_eph(~ry, ~sk2) ) @ #vk.56 )
+                  case c_kdf_eph
+                  solve( !KU( ~ry ) @ #vk.57 )
+                    case Reveal_Eph_Callee
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              next
+                case c_exp
+                solve( !KU( kdf_eph(~rx, ~sk) ) @ #vk.58 )
+                  case c_kdf_eph
+                  solve( !KU( ~rx ) @ #vk.60 )
+                    case Reveal_Eph_Caller
+                    by contradiction /* from formulas */
+                  qed
+                qed
+              qed
+            qed
+          next
+            case c_sign
+            solve( !KU( ~sk.1 ) @ #vk.44 )
+              case Reveal_Ltk
+              solve( !KU( kdf_sess('g'^(kdf_eph(~rx, ~sk)*kdf_eph(~ry, ~sk2)),
+                                   <'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                                    h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                       sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk.1), 
+                                       <'ov-hop1', 
+                                        h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                           sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk.1)>), 
+                                        ~ctx, ~ep, $A1, $A2, ~r1, atten(sc0, ~r1)>, 
+                                       sign(<'ov-hop1', 
+                                             h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                                sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk.1)>), 
+                                             ~ctx, ~ep, $A1, $A2, ~r1, atten(sc0, ~r1)>,
+                                            ~sk)
+                                      >), 
+                                    ~n1, 'g'^kdf_eph(~rx, ~sk), 'g'^kdf_eph(~ry, ~sk2)>)
+                     ) @ #vk.7 )
+                case Reveal_SessKey_case_1
+                by contradiction /* from formulas */
+              next
+                case Reveal_SessKey_case_2
+                by contradiction /* from formulas */
+              next
+                case c_kdf_sess
+                solve( !KU( 'g'^(kdf_eph(~rx, ~sk)*kdf_eph(~ry, ~sk2)) ) @ #vk.52 )
+                  case Callee_Recv_M1_Send_M2
+                  solve( !KU( kdf_eph(~rx, ~sk) ) @ #vk.57 )
+                    case c_kdf_eph
+                    solve( !KU( ~rx ) @ #vk.58 )
+                      case Reveal_Eph_Caller
+                      by contradiction /* from formulas */
+                    qed
+                  qed
+                next
+                  case Caller_Send_M1
+                  solve( !KU( kdf_eph(~ry, ~sk2) ) @ #vk.57 )
+                    case c_kdf_eph
+                    solve( !KU( ~ry ) @ #vk.58 )
+                      case Reveal_Eph_Callee
+                      by contradiction /* from formulas */
+                    qed
+                  qed
+                next
+                  case c_exp
+                  solve( !KU( kdf_eph(~rx, ~sk) ) @ #vk.59 )
+                    case c_kdf_eph
+                    solve( !KU( ~rx ) @ #vk.61 )
+                      case Reveal_Eph_Caller
+                      by contradiction /* from formulas */
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        next
+          case c_sign
+          solve( !KU( ~sk.1 ) @ #vk.46 )
+            case Reveal_Ltk
+            by contradiction /* from formulas */
+          qed
+        qed
+      next
+        case split_case_3
+        solve( !KU( sign(<'ov-m3', 'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                          h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                             sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk), 
+                             <'ov-hop1', 
+                              h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                 sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                              ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                             sign(<'ov-hop1', 
+                                   h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                      sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                   ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>,
+                                  ~sk.1)
+                            >), 
+                          n1, DH_neutral, 'g'^kdf_eph(~ry, ~sk2)>,
+                         ~sk.1)
+               ) @ #vk.1 )
+          case c_sign
+          solve( !KU( ~sk.1 ) @ #vk.46 )
+            case Reveal_Ltk
+            by contradiction /* from formulas */
+          qed
+        qed
+      qed
+    qed
+  qed
+qed
+
+lemma esl_both:
+  all-traces
+  "∀ A2 A1 A0 ctx ep auth sc0 sc1 n1 sk tr #i.
+    ((((CalleeCommit( A2, A1, A0, ctx, ep, auth, sc0, sc1, n1, sk, tr
+        ) @ #i) ∧
+       (¬(∃ #r. RevealLtk( A1 ) @ #r))) ∧
+      (¬(∃ #r. RevealLtk( A2 ) @ #r))) ∧
+     (¬(∃ P Q n #r. RevealSK( P, Q, n, sk ) @ #r))) ⇒
+    (¬(∃ #m. K( sk ) @ #m))"
+/*
+guarded formula characterizing all counter-examples:
+"∃ A2 A1 A0 ctx ep auth sc0 sc1 n1 sk tr #i.
+  (CalleeCommit( A2, A1, A0, ctx, ep, auth, sc0, sc1, n1, sk, tr ) @ #i)
+ ∧
+  (∀ #r. (RevealLtk( A1 ) @ #r) ⇒ ⊥) ∧
+  (∀ #r. (RevealLtk( A2 ) @ #r) ⇒ ⊥) ∧
+  (∀ P Q n #r. (RevealSK( P, Q, n, sk ) @ #r) ⇒ ⊥) ∧
+  (∃ #m. (K( sk ) @ #m))"
+*/
+simplify
+solve( CalleeState2( $A2, $A1, $A0, ctx, ep, auth, sc0, sc1, n1, ~ry, gx,
+                     gy, tr, sk, kappa
+       ) ▶₀ #i )
+  case Callee_Recv_M1_Send_M2
+  solve( !Pk( $A1, pk(x) ) ▶₂ #i )
+    case Register_Agent
+    solve( !EpochActive( $A0, ~ctx, ~ep ) ▶₃ #i )
+      case Origin_Issue_Root
+      solve( splitEqs(1) )
+        case split_case_1
+        solve( !KU( sign(<'ov-m3', 'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                          h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                             sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk), 
+                             <'ov-hop1', 
+                              h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                 sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                              ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                             sign(<'ov-hop1', 
+                                   h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                      sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                   ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>,
+                                  ~sk.1)
+                            >), 
+                          n1, gx, 'g'^kdf_eph(~ry, ~sk2)>,
+                         ~sk.1)
+               ) @ #vk.1 )
+          case Caller_Recv_M2_Send_M3
+          by contradiction /* non-normal terms */
+        next
+          case c_sign
+          solve( !KU( ~sk.1 ) @ #vk.46 )
+            case Reveal_Ltk
+            by contradiction /* from formulas */
+          qed
+        qed
+      next
+        case split_case_2
+        solve( !KU( sign(<'ov-m3', 'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                          h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                             sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk), 
+                             <'ov-hop1', 
+                              h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                 sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                              ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                             sign(<'ov-hop1', 
+                                   h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                      sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                   ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>,
+                                  ~sk.1)
+                            >), 
+                          n1, x^x.1, 'g'^kdf_eph(~ry, ~sk2)>,
+                         ~sk.1)
+               ) @ #vk.1 )
+          case Caller_Recv_M2_Send_M3
+          solve( !KU( sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk.1)
+                 ) @ #vk.26 )
+            case Origin_Issue_Root
+            solve( !KU( kdf_sess('g'^(kdf_eph(~rx, ~sk)*kdf_eph(~ry, ~sk2)),
+                                 <'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                                  h(<<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, 
+                                     sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, ~sk.1), 
+                                     <'ov-hop1', 
+                                      h(<<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, 
+                                         sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, ~sk.1)>), 
+                                      ~ctx, ~ep, $A1, $A2, ~r1, atten(~sc0, ~r1)>, 
+                                     sign(<'ov-hop1', 
+                                           h(<<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, 
+                                              sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, ~sk.1)>), 
+                                           ~ctx, ~ep, $A1, $A2, ~r1, atten(~sc0, ~r1)>,
+                                          ~sk)
+                                    >), 
+                                  ~n1, 'g'^kdf_eph(~rx, ~sk), 'g'^kdf_eph(~ry, ~sk2)>)
+                   ) @ #vk.4 )
+              case Reveal_SessKey_case_1
+              by contradiction /* from formulas */
+            next
+              case Reveal_SessKey_case_2
+              by contradiction /* from formulas */
+            next
+              case c_kdf_sess
+              solve( !KU( 'g'^(kdf_eph(~rx, ~sk)*kdf_eph(~ry, ~sk2)) ) @ #vk.51 )
+                case Callee_Recv_M1_Send_M2
+                solve( !KU( kdf_eph(~rx, ~sk) ) @ #vk.56 )
+                  case c_kdf_eph
+                  solve( !KU( ~rx ) @ #vk.57 )
+                    case Reveal_Eph_Caller
+                    solve( !KU( ~sk ) @ #vk.58 )
+                      case Reveal_Ltk
+                      by contradiction /* from formulas */
+                    qed
+                  qed
+                qed
+              next
+                case Caller_Send_M1
+                solve( !KU( kdf_eph(~ry, ~sk2) ) @ #vk.56 )
+                  case c_kdf_eph
+                  solve( !KU( ~ry ) @ #vk.57 )
+                    case Reveal_Eph_Callee
+                    solve( !KU( ~sk2 ) @ #vk.58 )
+                      case Reveal_Ltk
+                      by contradiction /* from formulas */
+                    qed
+                  qed
+                qed
+              next
+                case c_exp
+                solve( !KU( kdf_eph(~rx, ~sk) ) @ #vk.58 )
+                  case c_kdf_eph
+                  solve( !KU( ~rx ) @ #vk.60 )
+                    case Reveal_Eph_Caller
+                    solve( !KU( ~sk ) @ #vk.61 )
+                      case Reveal_Ltk
+                      by contradiction /* from formulas */
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          next
+            case c_sign
+            solve( !KU( ~sk.1 ) @ #vk.44 )
+              case Reveal_Ltk
+              solve( !KU( kdf_sess('g'^(kdf_eph(~rx, ~sk)*kdf_eph(~ry, ~sk2)),
+                                   <'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                                    h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                       sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk.1), 
+                                       <'ov-hop1', 
+                                        h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                           sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk.1)>), 
+                                        ~ctx, ~ep, $A1, $A2, ~r1, atten(sc0, ~r1)>, 
+                                       sign(<'ov-hop1', 
+                                             h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                                sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk.1)>), 
+                                             ~ctx, ~ep, $A1, $A2, ~r1, atten(sc0, ~r1)>,
+                                            ~sk)
+                                      >), 
+                                    ~n1, 'g'^kdf_eph(~rx, ~sk), 'g'^kdf_eph(~ry, ~sk2)>)
+                     ) @ #vk.7 )
+                case Reveal_SessKey_case_1
+                by contradiction /* from formulas */
+              next
+                case Reveal_SessKey_case_2
+                by contradiction /* from formulas */
+              next
+                case c_kdf_sess
+                solve( !KU( 'g'^(kdf_eph(~rx, ~sk)*kdf_eph(~ry, ~sk2)) ) @ #vk.52 )
+                  case Callee_Recv_M1_Send_M2
+                  solve( !KU( kdf_eph(~rx, ~sk) ) @ #vk.57 )
+                    case c_kdf_eph
+                    solve( !KU( ~rx ) @ #vk.58 )
+                      case Reveal_Eph_Caller
+                      solve( !KU( ~sk ) @ #vk.59 )
+                        case Reveal_Ltk
+                        by contradiction /* from formulas */
+                      qed
+                    qed
+                  qed
+                next
+                  case Caller_Send_M1
+                  solve( !KU( kdf_eph(~ry, ~sk2) ) @ #vk.57 )
+                    case c_kdf_eph
+                    solve( !KU( ~ry ) @ #vk.58 )
+                      case Reveal_Eph_Callee
+                      solve( !KU( ~sk2 ) @ #vk.59 )
+                        case Reveal_Ltk
+                        by contradiction /* from formulas */
+                      qed
+                    qed
+                  qed
+                next
+                  case c_exp
+                  solve( !KU( kdf_eph(~rx, ~sk) ) @ #vk.59 )
+                    case c_kdf_eph
+                    solve( !KU( ~rx ) @ #vk.61 )
+                      case Reveal_Eph_Caller
+                      solve( !KU( ~sk ) @ #vk.62 )
+                        case Reveal_Ltk
+                        by contradiction /* from formulas */
+                      qed
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        next
+          case c_sign
+          solve( !KU( ~sk.1 ) @ #vk.46 )
+            case Reveal_Ltk
+            by contradiction /* from formulas */
+          qed
+        qed
+      next
+        case split_case_3
+        solve( !KU( sign(<'ov-m3', 'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                          h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                             sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk), 
+                             <'ov-hop1', 
+                              h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                 sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                              ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                             sign(<'ov-hop1', 
+                                   h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                      sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                   ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>,
+                                  ~sk.1)
+                            >), 
+                          n1, DH_neutral, 'g'^kdf_eph(~ry, ~sk2)>,
+                         ~sk.1)
+               ) @ #vk.1 )
+          case c_sign
+          solve( !KU( ~sk.1 ) @ #vk.46 )
+            case Reveal_Ltk
+            by contradiction /* from formulas */
+          qed
+        qed
+      qed
+    qed
+  qed
+qed
+
+lemma kci_callee:
+  all-traces
+  "∀ A2 A1 A0 ctx ep auth sc0 sc1 n1 sk tr #i.
+    ((CalleeCommit( A2, A1, A0, ctx, ep, auth, sc0, sc1, n1, sk, tr ) @ #i) ∧
+     (¬(∃ #r. RevealLtk( A1 ) @ #r))) ⇒
+    (∃ #j.
+      (CallerRunning( A1, A2, A0, ctx, ep, auth, sc0, sc1, sk, tr ) @ #j) ∧
+      (#j < #i))"
+/*
+guarded formula characterizing all counter-examples:
+"∃ A2 A1 A0 ctx ep auth sc0 sc1 n1 sk tr #i.
+  (CalleeCommit( A2, A1, A0, ctx, ep, auth, sc0, sc1, n1, sk, tr ) @ #i)
+ ∧
+  (∀ #r. (RevealLtk( A1 ) @ #r) ⇒ ⊥) ∧
+  (∀ #j.
+    (CallerRunning( A1, A2, A0, ctx, ep, auth, sc0, sc1, sk, tr ) @ #j)
+   ⇒
+    ¬(#j < #i))"
+*/
+simplify
+solve( CalleeState2( $A2, $A1, $A0, ctx, ep, auth, sc0, sc1, n1, ~ry, gx,
+                     gy, tr, sk, kappa
+       ) ▶₀ #i )
+  case Callee_Recv_M1_Send_M2
+  solve( !Pk( $A1, pk(x) ) ▶₂ #i )
+    case Register_Agent
+    solve( !EpochActive( $A0, ~ctx, ~ep ) ▶₃ #i )
+      case Origin_Issue_Root
+      solve( splitEqs(1) )
+        case split_case_1
+        solve( !KU( sign(<'ov-m3', 'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                          h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                             sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk), 
+                             <'ov-hop1', 
+                              h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                 sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                              ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                             sign(<'ov-hop1', 
+                                   h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                      sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                   ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>,
+                                  ~sk.1)
+                            >), 
+                          n1, gx, 'g'^kdf_eph(~ry, ~sk2)>,
+                         ~sk.1)
+               ) @ #vk.1 )
+          case Caller_Recv_M2_Send_M3
+          by contradiction /* non-normal terms */
+        next
+          case c_sign
+          solve( !KU( ~sk.1 ) @ #vk.45 )
+            case Reveal_Ltk
+            by contradiction /* from formulas */
+          qed
+        qed
+      next
+        case split_case_2
+        solve( !KU( sign(<'ov-m3', 'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                          h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                             sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk), 
+                             <'ov-hop1', 
+                              h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                 sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                              ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                             sign(<'ov-hop1', 
+                                   h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                      sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                   ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>,
+                                  ~sk.1)
+                            >), 
+                          n1, x^x.1, 'g'^kdf_eph(~ry, ~sk2)>,
+                         ~sk.1)
+               ) @ #vk.1 )
+          case Caller_Recv_M2_Send_M3
+          by contradiction /* from formulas */
+        next
+          case c_sign
+          solve( !KU( ~sk.1 ) @ #vk.45 )
+            case Reveal_Ltk
+            by contradiction /* from formulas */
+          qed
+        qed
+      next
+        case split_case_3
+        solve( !KU( sign(<'ov-m3', 'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                          h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                             sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk), 
+                             <'ov-hop1', 
+                              h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                 sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                              ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                             sign(<'ov-hop1', 
+                                   h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                      sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                   ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>,
+                                  ~sk.1)
+                            >), 
+                          n1, DH_neutral, 'g'^kdf_eph(~ry, ~sk2)>,
+                         ~sk.1)
+               ) @ #vk.1 )
+          case c_sign
+          solve( !KU( ~sk.1 ) @ #vk.45 )
+            case Reveal_Ltk
+            by contradiction /* from formulas */
+          qed
+        qed
+      qed
+    qed
+  qed
+qed
+
+lemma kci_caller:
+  all-traces
+  "∀ A1 A2 A0 ctx ep auth sc0 sc1 n1 sk tr #i.
+    ((CallerCommit( A1, A2, A0, ctx, ep, auth, sc0, sc1, n1, sk, tr ) @ #i) ∧
+     (¬(∃ #r. RevealLtk( A2 ) @ #r))) ⇒
+    (∃ #j.
+      (CalleeRunning( A2, A1, A0, ctx, ep, auth, sc0, sc1, sk, tr ) @ #j) ∧
+      (#j < #i))"
+/*
+guarded formula characterizing all counter-examples:
+"∃ A1 A2 A0 ctx ep auth sc0 sc1 n1 sk tr #i.
+  (CallerCommit( A1, A2, A0, ctx, ep, auth, sc0, sc1, n1, sk, tr ) @ #i)
+ ∧
+  (∀ #r. (RevealLtk( A2 ) @ #r) ⇒ ⊥) ∧
+  (∀ #j.
+    (CalleeRunning( A2, A1, A0, ctx, ep, auth, sc0, sc1, sk, tr ) @ #j)
+   ⇒
+    ¬(#j < #i))"
+*/
+simplify
+solve( CallerState1( $A1, $A2, $A0, ctx, ep, auth, sc0, sc1, h_chain,
+                     ~n1, ~rx, gx
+       ) ▶₀ #i )
+  case Caller_Send_M1
+  solve( !Ltk( $A1, ~sk1.1 ) ▶₂ #i )
+    case Register_Agent
+    solve( !Pk( $A2, pk(x) ) ▶₃ #i )
+      case Register_Agent
+      solve( !KU( sign(<'ov-m2', 'ov-tr', $A0, $A1, $A2, ctx, ep, 
+                        h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, 
+                           sign(<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, ~sk), 
+                           <'ov-hop1', 
+                            h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, 
+                               sign(<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                            ctx, ep, $A1, $A2, ~r1, atten(sc0, ~r1)>, 
+                           sign(<'ov-hop1', 
+                                 h(<<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, 
+                                    sign(<'ov-root', ctx, ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                 ctx, ep, $A1, $A2, ~r1, atten(sc0, ~r1)>,
+                                ~sk1)
+                          >), 
+                        ~n1, 'g'^kdf_eph(~rx, ~sk1), gy>,
+                       ~sk.1)
+             ) @ #vk.3 )
+        case Callee_Recv_M1_Send_M2
+        by contradiction /* from formulas */
+      next
+        case c_sign
+        solve( !KU( ~sk.1 ) @ #vk.26 )
+          case Reveal_Ltk
+          by contradiction /* from formulas */
+        qed
+      qed
+    qed
+  qed
+qed
+
+lemma revocation_freshness:
+  all-traces
+  "∀ A2 A0 A1 ctx ep auth sc0 sc1 #r #a.
+    ((Revoked( A0, ctx, ep ) @ #r) ∧
+     (VerifierAccept( A2, A0, A1, ctx, ep, auth, sc0, sc1 ) @ #a)) ⇒
+    (#a < #r)"
+/*
+guarded formula characterizing all counter-examples:
+"∃ A2 A0 A1 ctx ep auth sc0 sc1 #r #a.
+  (Revoked( A0, ctx, ep ) @ #r) ∧
+  (VerifierAccept( A2, A0, A1, ctx, ep, auth, sc0, sc1 ) @ #a)
+ ∧
+  ¬(#a < #r)"
+*/
+simplify
+by contradiction /* cyclic */
+
+lemma sk_unique:
+  all-traces
+  "∀ A2 A1 A0 ctx ep auth sc0 sc1 n1 sk tr #i A2p A1p A0p ctxp epp authp
+     sc0p sc1p n1p trp #j.
+    ((((CalleeCommit( A2, A1, A0, ctx, ep, auth, sc0, sc1, n1, sk, tr
+        ) @ #i) ∧
+       (CalleeCommit( A2p, A1p, A0p, ctxp, epp, authp, sc0p, sc1p, n1p, sk, trp
+        ) @ #j)) ∧
+      (¬(∃ #r. RevealLtk( A1 ) @ #r))) ∧
+     (¬(∃ #r. RevealLtk( A2 ) @ #r))) ⇒
+    (#i = #j)"
+/*
+guarded formula characterizing all counter-examples:
+"∃ A2 A1 A0 ctx ep auth sc0 sc1 n1 sk tr #i A2p A1p A0p ctxp epp authp
+   sc0p sc1p n1p trp #j.
+  (CalleeCommit( A2, A1, A0, ctx, ep, auth, sc0, sc1, n1, sk, tr ) @ #i) ∧
+  (CalleeCommit( A2p, A1p, A0p, ctxp, epp, authp, sc0p, sc1p, n1p, sk, trp
+   ) @ #j)
+ ∧
+  (∀ #r. (RevealLtk( A1 ) @ #r) ⇒ ⊥) ∧
+  (∀ #r. (RevealLtk( A2 ) @ #r) ⇒ ⊥) ∧
+  (¬(#i = #j))"
+*/
+simplify
+solve( (#i < #j)  ∥ (#j < #i) )
+  case case_1
+  solve( CalleeState2( $A2, $A1, $A0, ctx, ep, auth, sc0, sc1, n1, ~ry, gx,
+                       gy, tr, sk, kappa
+         ) ▶₀ #i )
+    case Callee_Recv_M1_Send_M2
+    solve( !Pk( $A1, pk(x) ) ▶₂ #i )
+      case Register_Agent
+      solve( !EpochActive( $A0, ~ctx, ~ep ) ▶₃ #i )
+        case Origin_Issue_Root
+        solve( CalleeState2( $A2.1, $A1.1, $A0.1, ctxp, epp, authp, sc0p, sc1p,
+                             n1p, ~ry.1, gx.1, gy, trp,
+                             kdf_sess(z,
+                                      <'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                                       h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                          sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk), 
+                                          <'ov-hop1', 
+                                           h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                              sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                           ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                                          sign(<'ov-hop1', 
+                                                h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                                   sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                                ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>,
+                                               ~sk.1)
+                                         >), 
+                                       n1, gx, 'g'^kdf_eph(~ry, ~sk2)>),
+                             kappa
+               ) ▶₀ #j )
+          case Callee_Recv_M1_Send_M2
+          by contradiction /* cyclic */
+        qed
+      qed
+    qed
+  qed
+next
+  case case_2
+  solve( CalleeState2( $A2, $A1, $A0, ctx, ep, auth, sc0, sc1, n1, ~ry, gx,
+                       gy, tr, sk, kappa
+         ) ▶₀ #i )
+    case Callee_Recv_M1_Send_M2
+    solve( !Pk( $A1, pk(x) ) ▶₂ #i )
+      case Register_Agent
+      solve( !EpochActive( $A0, ~ctx, ~ep ) ▶₃ #i )
+        case Origin_Issue_Root
+        solve( CalleeState2( $A2.1, $A1.1, $A0.1, ctxp, epp, authp, sc0p, sc1p,
+                             n1p, ~ry.1, gx.1, gy, trp,
+                             kdf_sess(z,
+                                      <'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                                       h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                          sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk), 
+                                          <'ov-hop1', 
+                                           h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                              sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                           ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                                          sign(<'ov-hop1', 
+                                                h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                                   sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                                ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>,
+                                               ~sk.1)
+                                         >), 
+                                       n1, gx, 'g'^kdf_eph(~ry, ~sk2)>),
+                             kappa
+               ) ▶₀ #j )
+          case Callee_Recv_M1_Send_M2
+          by contradiction /* cyclic */
+        qed
+      qed
+    qed
+  qed
+qed
+
+lemma negative_control_root_key_leak:
+  exists-trace
+  "∃ A2 A0 A1 ctx ep auth sc0 sc1 #i #r0.
+    ((RevealLtk( A0 ) @ #r0) ∧
+     (VerifierAccept( A2, A0, A1, ctx, ep, auth, sc0, sc1 ) @ #i)) ∧
+    (¬(∃ #j. OriginIssue( A0, A1, ctx, ep, auth, sc0 ) @ #j))"
+/*
+guarded formula characterizing all satisfying traces:
+"∃ A2 A0 A1 ctx ep auth sc0 sc1 #i #r0.
+  (RevealLtk( A0 ) @ #r0) ∧
+  (VerifierAccept( A2, A0, A1, ctx, ep, auth, sc0, sc1 ) @ #i)
+ ∧
+  ∀ #j. (OriginIssue( A0, A1, ctx, ep, auth, sc0 ) @ #j) ⇒ ⊥"
+*/
+simplify
+solve( CalleeState2( $A2, $A1, $A0, ctx, ep, auth, sc0, sc1, n1, ~ry, gx,
+                     gy, tr, sk_sess, kappa
+       ) ▶₀ #i )
+  case Callee_Recv_M1_Send_M2
+  solve( !Pk( $A1, pk(x) ) ▶₂ #i )
+    case Register_Agent
+    solve( !EpochActive( $A0, ~ctx, ~ep ) ▶₃ #i )
+      case Origin_Issue_Root
+      solve( !Ltk( $A0, ~sk.2 ) ▶₀ #r0 )
+        case Register_Agent
+        solve( splitEqs(2) )
+          case split_case_1
+          solve( !KU( sign(<'ov-m3', 'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                            h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                               sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk), 
+                               <'ov-hop1', 
+                                h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                   sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                               sign(<'ov-hop1', 
+                                     h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                        sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                     ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>,
+                                    ~sk.1)
+                              >), 
+                            n1, gx, 'g'^kdf_eph(~ry, ~sk2)>,
+                           ~sk.1)
+                 ) @ #vk.1 )
+            case c_sign
+            solve( !KU( ~sk.1 ) @ #vk.45 )
+              case Reveal_Ltk
+              solve( !KU( sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)
+                     ) @ #vk.31 )
+                case c_sign
+                solve( !KU( sign(<'ov-hop1', 
+                                  h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                     sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                  ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>,
+                                 ~sk.1)
+                       ) @ #vk.41 )
+                  case Caller_Send_M1
+                  solve( !KU( mac(kdf_conf(gx^kdf_eph(~ry, ~sk2),
+                                           <'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                                            h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                               sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk), 
+                                               <'ov-hop1', 
+                                                h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                                   sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                                ~ctx, ~ep, $A1, $A2, ~r1, atten(sc0, ~r1)>, 
+                                               sign(<'ov-hop1', 
+                                                     h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                                        sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)
+                                                       >), 
+                                                     ~ctx, ~ep, $A1, $A2, ~r1, atten(sc0, ~r1)>,
+                                                    ~sk.1)
+                                              >), 
+                                            n1, gx, 'g'^kdf_eph(~ry, ~sk2)>),
+                                  <'c2s', 'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                                   h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                      sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk), 
+                                      <'ov-hop1', 
+                                       h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                          sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                       ~ctx, ~ep, $A1, $A2, ~r1, atten(sc0, ~r1)>, 
+                                      sign(<'ov-hop1', 
+                                            h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                               sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                            ~ctx, ~ep, $A1, $A2, ~r1, atten(sc0, ~r1)>,
+                                           ~sk.1)
+                                     >), 
+                                   n1, gx, 'g'^kdf_eph(~ry, ~sk2)>)
+                         ) @ #vk.7 )
+                    case c_mac
+                    solve( !KU( kdf_conf(gx^kdf_eph(~ry, ~sk2),
+                                         <'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                                          h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                             sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk), 
+                                             <'ov-hop1', 
+                                              h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                                 sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                              ~ctx, ~ep, $A1, $A2, ~r1, atten(sc0, ~r1)>, 
+                                             sign(<'ov-hop1', 
+                                                   h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                                      sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)
+                                                     >), 
+                                                   ~ctx, ~ep, $A1, $A2, ~r1, atten(sc0, ~r1)>,
+                                                  ~sk.1)
+                                            >), 
+                                          n1, gx, 'g'^kdf_eph(~ry, ~sk2)>)
+                           ) @ #vk.55 )
+                      case c_kdf_conf
+                      solve( !KU( h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                     sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk), 
+                                     <'ov-hop1', 
+                                      h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                         sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                      ~ctx, ~ep, $A1, $A2, ~r1, atten(sc0, ~r1)>, 
+                                     sign(<'ov-hop1', 
+                                           h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                              sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                           ~ctx, ~ep, $A1, $A2, ~r1, atten(sc0, ~r1)>,
+                                          ~sk.1)
+                                    >)
+                             ) @ #vk.53 )
+                        case c_h
+                        solve( !KU( gx^kdf_eph(~ry, ~sk2) ) @ #vk.60 )
+                          case Callee_Recv_M1_Send_M2
+                          solve( !KU( ~ctx ) @ #vk.21 )
+                            case Origin_Issue_Root
+                            solve( !KU( ~ep ) @ #vk.35 )
+                              case Origin_Issue_Root
+                              solve( !KU( ~sk ) @ #vk.58 )
+                                case Reveal_Ltk
+                                solve( !KU( ~r1 ) @ #vk.52 )
+                                  case Caller_Send_M1
+                                  solve( !KU( h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                                 sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>)
+                                         ) @ #vk.49 )
+                                    case Caller_Send_M1
+                                    solve( !KU( atten(sc0, ~r1) ) @ #vk.53 )
+                                      case Caller_Send_M1
+                                      SOLVED // trace found
+                                    qed
+                                  qed
+                                qed
+                              qed
+                            qed
+                          qed
+                        qed
+                      qed
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      qed
+    qed
+  qed
+qed
+
+lemma negative_control_effective_scalar_leak:
+  exists-trace
+  "∃ A2 A1 A0 ctx ep auth sc0 sc1 n1 sk tr #i #r1 #rx #m.
+    ((((CalleeCommit( A2, A1, A0, ctx, ep, auth, sc0, sc1, n1, sk, tr
+        ) @ #i) ∧
+       (RevealLtk( A1 ) @ #r1)) ∧
+      (RevealEphCaller( A1, A2, n1 ) @ #rx)) ∧
+     (K( sk ) @ #m)) ∧
+    (¬(∃ P Q n s #rs. RevealSK( P, Q, n, s ) @ #rs))"
+/*
+guarded formula characterizing all satisfying traces:
+"∃ A2 A1 A0 ctx ep auth sc0 sc1 n1 sk tr #i #r1 #rx #m.
+  (CalleeCommit( A2, A1, A0, ctx, ep, auth, sc0, sc1, n1, sk, tr ) @ #i) ∧
+  (RevealLtk( A1 ) @ #r1) ∧
+  (RevealEphCaller( A1, A2, n1 ) @ #rx) ∧
+  (K( sk ) @ #m)
+ ∧
+  ∀ P Q n s #rs. (RevealSK( P, Q, n, s ) @ #rs) ⇒ ⊥"
+*/
+simplify
+solve( CalleeState2( $A2, $A1, $A0, ctx, ep, auth, sc0, sc1, n1, ~ry, gx,
+                     gy, tr, sk, kappa
+       ) ▶₀ #i )
+  case Callee_Recv_M1_Send_M2
+  solve( !Pk( $A1, pk(x) ) ▶₂ #i )
+    case Register_Agent
+    solve( !EpochActive( $A0, ~ctx, ~ep ) ▶₃ #i )
+      case Origin_Issue_Root
+      solve( !Ltk( $A1, ~sk.2 ) ▶₀ #r1.1 )
+        case Register_Agent
+        solve( !EphCaller( $A1, $A2, n1, ~rx.1 ) ▶₀ #rx )
+          case Caller_Send_M1
+          solve( splitEqs(3) )
+            case split_case_1
+            solve( !KU( sign(<'ov-m3', 'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                              h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                 sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk), 
+                                 <'ov-hop1', 
+                                  h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                     sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                  ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>, 
+                                 sign(<'ov-hop1', 
+                                       h(<<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, 
+                                          sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)>), 
+                                       ~ctx, ~ep, $A1, $A2, r1, atten(sc0, r1)>,
+                                      ~sk.1)
+                                >), 
+                              ~n1, gx, 'g'^kdf_eph(~ry, ~sk2)>,
+                             ~sk.1)
+                   ) @ #vk.1 )
+              case c_sign
+              solve( !KU( sign(<'ov-root', ~ctx, ~ep, $A0, $A1, auth, sc0>, ~sk)
+                     ) @ #vk.34 )
+                case Origin_Issue_Root
+                solve( !KU( sign(<'ov-hop1', 
+                                  h(<<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, 
+                                     sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, ~sk)>), 
+                                  ~ctx, ~ep, $A1, $A2, r1, atten(~sc0, r1)>,
+                                 ~sk.1)
+                       ) @ #vk.46 )
+                  case Caller_Send_M1
+                  solve( !KU( sign(<'ov-root', ctx.1, ep.1, $A0.1, $A1, auth.1, sc0.1>,
+                                   ~sk.2)
+                         ) @ #vk.61 )
+                    case Origin_Issue_Root
+                    solve( !KU( mac(kdf_conf(gx^kdf_eph(~ry, ~sk2),
+                                             <'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                                              h(<<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, 
+                                                 sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, ~sk), 
+                                                 <'ov-hop1', 
+                                                  h(<<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, 
+                                                     sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, ~sk)
+                                                    >), 
+                                                  ~ctx, ~ep, $A1, $A2, ~r1, atten(~sc0, ~r1)>, 
+                                                 sign(<'ov-hop1', 
+                                                       h(<<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, 
+                                                          sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>,
+                                                               ~sk)
+                                                         >), 
+                                                       ~ctx, ~ep, $A1, $A2, ~r1, atten(~sc0, ~r1)>,
+                                                      ~sk.1)
+                                                >), 
+                                              ~n1, gx, 'g'^kdf_eph(~ry, ~sk2)>),
+                                    <'c2s', 'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                                     h(<<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, 
+                                        sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, ~sk), 
+                                        <'ov-hop1', 
+                                         h(<<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, 
+                                            sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, ~sk)>), 
+                                         ~ctx, ~ep, $A1, $A2, ~r1, atten(~sc0, ~r1)>, 
+                                        sign(<'ov-hop1', 
+                                              h(<<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, 
+                                                 sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, ~sk)>), 
+                                              ~ctx, ~ep, $A1, $A2, ~r1, atten(~sc0, ~r1)>,
+                                             ~sk.1)
+                                       >), 
+                                     ~n1, gx, 'g'^kdf_eph(~ry, ~sk2)>)
+                           ) @ #vk.9 )
+                      case c_mac
+                      solve( !KU( kdf_conf(gx^kdf_eph(~ry, ~sk2),
+                                           <'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                                            h(<<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, 
+                                               sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, ~sk), 
+                                               <'ov-hop1', 
+                                                h(<<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, 
+                                                   sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, ~sk)
+                                                  >), 
+                                                ~ctx, ~ep, $A1, $A2, ~r1, atten(~sc0, ~r1)>, 
+                                               sign(<'ov-hop1', 
+                                                     h(<<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, 
+                                                        sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>,
+                                                             ~sk)
+                                                       >), 
+                                                     ~ctx, ~ep, $A1, $A2, ~r1, atten(~sc0, ~r1)>,
+                                                    ~sk.1)
+                                              >), 
+                                            ~n1, gx, 'g'^kdf_eph(~ry, ~sk2)>)
+                             ) @ #vk.68 )
+                        case c_kdf_conf
+                        solve( !KU( kdf_sess(gx^kdf_eph(~ry, ~sk2),
+                                             <'ov-tr', $A0, $A1, $A2, ~ctx, ~ep, 
+                                              h(<<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, 
+                                                 sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, ~sk), 
+                                                 <'ov-hop1', 
+                                                  h(<<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, 
+                                                     sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, ~sk)
+                                                    >), 
+                                                  ~ctx, ~ep, $A1, $A2, ~r1, atten(~sc0, ~r1)>, 
+                                                 sign(<'ov-hop1', 
+                                                       h(<<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, 
+                                                          sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>,
+                                                               ~sk)
+                                                         >), 
+                                                       ~ctx, ~ep, $A1, $A2, ~r1, atten(~sc0, ~r1)>,
+                                                      ~sk.1)
+                                                >), 
+                                              ~n1, gx, 'g'^kdf_eph(~ry, ~sk2)>)
+                               ) @ #vk.13 )
+                          case c_kdf_sess
+                          solve( !KU( h(<<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, 
+                                         sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, ~sk), 
+                                         <'ov-hop1', 
+                                          h(<<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, 
+                                             sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, ~sk)>), 
+                                          ~ctx, ~ep, $A1, $A2, ~r1, atten(~sc0, ~r1)>, 
+                                         sign(<'ov-hop1', 
+                                               h(<<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, 
+                                                  sign(<'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, ~sc0>, ~sk)>), 
+                                               ~ctx, ~ep, $A1, $A2, ~r1, atten(~sc0, ~r1)>,
+                                              ~sk.1)
+                                        >)
+                                 ) @ #vk.67 )
+                            case c_h
+                            solve( !KU( gx^kdf_eph(~ry, ~sk2) ) @ #vk.73 )
+                              case Callee_Recv_M1_Send_M2
+                              solve( !KU( ~ctx ) @ #vk.24 )
+                                case Origin_Issue_Root
+                                solve( !KU( ~ep ) @ #vk.38 )
+                                  case Origin_Issue_Root
+                                  solve( !KU( ~n1 ) @ #vk.62 )
+                                    case Caller_Send_M1
+                                    solve( !KU( ~sk.1 ) @ #vk.69 )
+                                      case Reveal_Ltk
+                                      solve( !KU( ~auth ) @ #vk.54 )
+                                        case Origin_Issue_Root
+                                        solve( !KU( ~sc0 ) @ #vk.55 )
+                                          case Origin_Issue_Root
+                                          solve( !KU( ~r1 ) @ #vk.61 )
+                                            case Caller_Send_M1
+                                            solve( !KU( ~ctx.1 ) @ #vk.64 )
+                                              case Origin_Issue_Root
+                                              solve( !KU( ~ep.1 ) @ #vk.65 )
+                                                case Origin_Issue_Root
+                                                solve( !KU( ~auth.1 ) @ #vk.68 )
+                                                  case Origin_Issue_Root
+                                                  solve( !KU( ~sc0.1 ) @ #vk.69 )
+                                                    case Origin_Issue_Root
+                                                    solve( !KU( h(<
+                                                                   <'ov-root', ~ctx, ~ep, $A0, $A1, ~auth, 
+                                                                    ~sc0>, 
+                                                                   sign(<'ov-root', ~ctx, ~ep, $A0, $A1, 
+                                                                         ~auth, ~sc0>,
+                                                                        ~sk)
+                                                                  >)
+                                                           ) @ #vk.65 )
+                                                      case Caller_Send_M1
+                                                      solve( !KU( atten(~sc0, ~r1) ) @ #vk.67 )
+                                                        case Caller_Send_M1
+                                                        SOLVED // trace found
+                                                      qed
+                                                    qed
+                                                  qed
+                                                qed
+                                              qed
+                                            qed
+                                          qed
+                                        qed
+                                      qed
+                                    qed
+                                  qed
+                                qed
+                              qed
+                            qed
+                          qed
+                        qed
+                      qed
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      qed
+    qed
+  qed
+qed
+
+/* All wellformedness checks were successful. */
+
+/*
+Generated from:
+Tamarin version 1.12.0
+Maude version 3.5.1
+Git revision: 82780bbaf3328a45f624ddb41e51bf75425f851c (with uncommited changes), branch: master
+Compiled at: 2026-03-07 14:22:39.174278293 UTC
+*/
+
+end
+
+==============================================================================
+summary of summaries:
+
+analyzed: models/ov_a2a_sig.spthy
+
+  processing time: 55.29s
+  
+  exec (exists-trace): verified (24 steps)
+  origin_authority_integrity (all-traces): verified (28 steps)
+  scope_monotonicity (all-traces): verified (28 steps)
+  context_binding (all-traces): verified (35 steps)
+  auth_injective_callee (all-traces): verified (28 steps)
+  auth_injective_caller (all-traces): verified (20 steps)
+  sk_secrecy_caller (all-traces): verified (41 steps)
+  sk_secrecy_callee (all-traces): verified (49 steps)
+  pfs (all-traces): verified (43 steps)
+  esl_both (all-traces): verified (49 steps)
+  kci_callee (all-traces): verified (16 steps)
+  kci_caller (all-traces): verified (8 steps)
+  revocation_freshness (all-traces): verified (2 steps)
+  sk_unique (all-traces): verified (12 steps)
+  negative_control_root_key_leak (exists-trace): verified (21 steps)
+  negative_control_effective_scalar_leak (exists-trace): verified (30 steps)
+
+==============================================================================

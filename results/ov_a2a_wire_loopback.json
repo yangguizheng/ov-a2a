@@ -1,0 +1,16 @@
+{
+  "measured_json_wire_bytes": [
+    {"hops": 1, "int": {"m1_B": 892, "m2_B": 152, "m3_B": 116, "total_with_c0_B": 1160, "sec_only_B": 647}, "p256_gm": {"m1_B": 902, "m2_B": 153, "m3_B": 116, "total_with_c0_B": 1171, "sec_only_B": 658}},
+    {"hops": 2, "int": {"m1_B": 1105, "m2_B": 152, "m3_B": 116, "total_with_c0_B": 1373, "sec_only_B": 860}, "p256_gm": {"m1_B": 1124, "m2_B": 153, "m3_B": 116, "total_with_c0_B": 1393, "sec_only_B": 880}},
+    {"hops": 3, "int": {"m1_B": 1319, "m2_B": 152, "m3_B": 116, "total_with_c0_B": 1587, "sec_only_B": 1074}, "p256_gm": {"m1_B": 1347, "m2_B": 153, "m3_B": 116, "total_with_c0_B": 1616, "sec_only_B": 1103}},
+    {"hops": 5, "int": {"m1_B": 1747, "m2_B": 152, "m3_B": 116, "total_with_c0_B": 2015, "sec_only_B": 1502}, "p256_gm": {"m1_B": 1793, "m2_B": 153, "m3_B": 116, "total_with_c0_B": 2062, "sec_only_B": 1549}},
+    {"hops": 8, "int": {"m1_B": 2389, "m2_B": 152, "m3_B": 116, "total_with_c0_B": 2657, "sec_only_B": 2144}, "p256_gm": {"m1_B": 2462, "m2_B": 153, "m3_B": 116, "total_with_c0_B": 2731, "sec_only_B": 2218}},
+    {"hops": 10, "int": {"m1_B": 2818, "m2_B": 152, "m3_B": 116, "total_with_c0_B": 3086, "sec_only_B": 2573}, "p256_gm": {"m1_B": 2909, "m2_B": 153, "m3_B": 116, "total_with_c0_B": 3178, "sec_only_B": 2665}}
+  ],
+  "tcp_loopback_3flight_int": [
+    {"hops": 1, "median_ms": 0.3831, "p95_ms": 0.4000},
+    {"hops": 2, "median_ms": 0.8382, "p95_ms": 0.8595},
+    {"hops": 3, "median_ms": 1.3700, "p95_ms": 1.3903},
+    {"hops": 5, "median_ms": 2.6566, "p95_ms": 2.7032}
+  ]
+}

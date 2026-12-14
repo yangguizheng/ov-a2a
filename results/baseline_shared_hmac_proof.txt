@@ -1,0 +1,815 @@
+maude tool: 'maude'
+ checking version: 3.5.1. OK.
+ checking installation: OK.
+[Theory Baseline_Shared_HMAC] Theory loaded
+[Theory Baseline_Shared_HMAC] Theory translated
+[Theory Baseline_Shared_HMAC] Derivation checks started
+[Open Chains] Too many chain constraints, stopping precomputation. Open Chains limits (can be changed with -c=): 10
+[Theory Baseline_Shared_HMAC] Derivation checks ended
+[Theory Baseline_Shared_HMAC] Theory closed
+[Open Chains] Too many chain constraints, stopping precomputation. Open Chains limits (can be changed with -c=): 10
+[Saturating Sources] Step 1 (Max 5)
+[Saturating Sources] Step 2 (Max 5)
+[Saturating Sources] Done
+theory Baseline_Shared_HMAC
+
+begin
+
+// Function signature and definition of the equational theory E
+
+functions: fst/1, h/1, hmac/2, pair/2, pk/1, sign/2, snd/1, true/0,
+           verify/3
+equations:
+    fst(<x.1, x.2>) = x.1,
+    snd(<x.1, x.2>) = x.2,
+    verify(sign(x.1, x.2), x.1, pk(x.2)) = true
+
+restriction Eq:
+  "∀ x y #i. (Eq( x, y ) @ #i) ⇒ (x = y)"
+  // safety formula
+
+  /*
+  expanded formula:
+  "∀ x y #i. (Eq( x, y ) @ #i) ⇒ (x = y)"
+  */
+
+restriction UniqueLtk:
+  "∀ A #i #j. ((RegLtk( A ) @ #i) ∧ (RegLtk( A ) @ #j)) ⇒ (#i = #j)"
+  // safety formula
+
+  /*
+  expanded formula:
+  "∀ A #i #j. ((RegLtk( A ) @ #i) ∧ (RegLtk( A ) @ #j)) ⇒ (#i = #j)"
+  */
+
+restriction UniqueSharedHmac:
+  "∀ dom #i #j.
+    ((RegHmac( dom ) @ #i) ∧ (RegHmac( dom ) @ #j)) ⇒ (#i = #j)"
+  // safety formula
+
+  /*
+  expanded formula:
+  "∀ dom #i #j.
+    ((RegHmac( dom ) @ #i) ∧ (RegHmac( dom ) @ #j)) ⇒ (#i = #j)"
+  */
+
+restriction UniqueNR:
+  "∀ R nR #i #j.
+    ((ConsumeNR( R, nR ) @ #i) ∧ (ConsumeNR( R, nR ) @ #j)) ⇒ (#i = #j)"
+  // safety formula
+
+  /*
+  expanded formula:
+  "∀ R nR #i #j.
+    ((ConsumeNR( R, nR ) @ #i) ∧ (ConsumeNR( R, nR ) @ #j)) ⇒ (#i = #j)"
+  */
+
+restriction UniqueNA:
+  "∀ R nA #i #j.
+    ((ConsumeNA( R, nA ) @ #i) ∧ (ConsumeNA( R, nA ) @ #j)) ⇒ (#i = #j)"
+  // safety formula
+
+  /*
+  expanded formula:
+  "∀ R nA #i #j.
+    ((ConsumeNA( R, nA ) @ #i) ∧ (ConsumeNA( R, nA ) @ #j)) ⇒ (#i = #j)"
+  */
+
+rule (modulo E) Setup_Domain_Hmac:
+   [ Fr( ~kA ) ] --[ RegHmac( $dom ) ]-> [ !SharedHmac( $dom, ~kA ) ]
+
+  /* has exactly the trivial AC variant */
+
+rule (modulo E) Register_Agent:
+   [ Fr( ~sk ) ]
+  --[ RegLtk( $A ) ]->
+   [ !Ltk( $A, ~sk ), !Pk( $A, pk(~sk) ), Out( pk(~sk) ) ]
+
+  /* has exactly the trivial AC variant */
+
+rule (modulo E) Reveal_Ltk:
+   [ !Ltk( $A, ~sk ) ] --[ RevealLtk( $A ) ]-> [ Out( ~sk ) ]
+
+  /* has exactly the trivial AC variant */
+
+rule (modulo E) Reveal_Shared_Hmac:
+   [ !SharedHmac( $dom, ~kA ) ] --[ RevealHmac( $dom ) ]-> [ Out( ~kA ) ]
+
+  /* has exactly the trivial AC variant */
+
+rule (modulo E) Origin_Init:
+   [
+   !Ltk( $A0, ~sk0 ), !SharedHmac( $dom, ~kA ), Fr( ~ctx ), Fr( ~auth ),
+   Fr( ~sc0 ), Fr( ~nA ), Fr( ~nR1 )
+   ]
+  --[
+  OriginAuth( $A0, ~ctx, ~auth, ~sc0 ),
+  BaseSessKey( $A0, $A1, h(<'base-sess', ~kA, $A0, $A1, ~nA>) )
+  ]->
+   [
+   Out( <$A0, $A1, ~nR1, ~ctx, ~auth, ~sc0, ~nA, 
+         hmac(~kA, <'ea0', $A0, $A1, <'ctx0', $A0, ~ctx>, ~auth, ~sc0, ~nA>), 
+         sign(<'s01', $A0, $A1, ~nR1, <'ctx0', $A0, ~ctx>, 'ea0', $A0, $A1, 
+               <'ctx0', $A0, ~ctx>, ~auth, ~sc0, ~nA>,
+              ~sk0)
+        >
+   )
+   ]
+
+  /* has exactly the trivial AC variant */
+
+rule (modulo E) Intermediary_Forward_Honest:
+   [
+   In( <$A0, $A1, nR1, ctx, auth_in, sc0, nA, tau0, sig01> ),
+   !Ltk( $A1, ~sk1 ), !Pk( $A0, pk0 ), !SharedHmac( $dom, ~kA ),
+   Fr( ~sid1 ), Fr( ~nR2 )
+   ]
+  --[
+  Eq( verify(sig01,
+             <'s01', $A0, $A1, nR1, <'ctx0', $A0, ctx>, 'ea0', $A0, $A1, 
+              <'ctx0', $A0, ctx>, auth_in, sc0, nA>,
+             pk0),
+      true
+  ),
+  Eq( tau0,
+      hmac(~kA, <'ea0', $A0, $A1, <'ctx0', $A0, ctx>, auth_in, sc0, nA>)
+  ),
+  ConsumeNR( $A1, nR1 ), IntermediaryHonest( $A1, $A0, $A2, auth_in, sc0 )
+  ]->
+   [
+   Out( <$A0, $A1, $A2, ~nR2, ~sid1, ctx, auth_in, sc0, sc0, nA, 
+         hmac(~kA,
+              <'ea1', $A0, $A1, $A2, <'ctx0', $A0, ctx>, auth_in, sc0, sc0, nA>), 
+         sign(<'s12', $A1, $A2, ~nR2, <'ctx1', $A1, ~sid1>, 'ea1', $A0, $A1, $A2, 
+               <'ctx0', $A0, ctx>, auth_in, sc0, sc0, nA>,
+              ~sk1)
+        >
+   )
+   ]
+
+  /*
+  rule (modulo AC) Intermediary_Forward_Honest:
+     [
+     In( <$A0, $A1, nR1, ctx, auth_in, sc0, nA, tau0, sig01> ),
+     !Ltk( $A1, ~sk1 ), !Pk( $A0, pk0 ), !SharedHmac( $dom, ~kA ),
+     Fr( ~sid1 ), Fr( ~nR2 )
+     ]
+    --[
+    Eq( z, true ),
+    Eq( tau0,
+        hmac(~kA, <'ea0', $A0, $A1, <'ctx0', $A0, ctx>, auth_in, sc0, nA>)
+    ),
+    ConsumeNR( $A1, nR1 ), IntermediaryHonest( $A1, $A0, $A2, auth_in, sc0 )
+    ]->
+     [
+     Out( <$A0, $A1, $A2, ~nR2, ~sid1, ctx, auth_in, sc0, sc0, nA, 
+           hmac(~kA,
+                <'ea1', $A0, $A1, $A2, <'ctx0', $A0, ctx>, auth_in, sc0, sc0, nA>), 
+           sign(<'s12', $A1, $A2, ~nR2, <'ctx1', $A1, ~sid1>, 'ea1', $A0, $A1, $A2, 
+                 <'ctx0', $A0, ctx>, auth_in, sc0, sc0, nA>,
+                ~sk1)
+          >
+     )
+     ]
+    variants (modulo AC)
+    1. $A0   = $A0.37
+       $A1   = $A1.38
+       auth_in
+             = auth_in.45
+       ctx   = ctx.46
+       nA    = nA.47
+       nR1   = nR1.48
+       pk0   = pk0.49
+       sc0   = sc0.50
+       sig01 = sig01.51
+       z     = verify(sig01.51,
+                      <'s01', $A0.37, $A1.38, nR1.48, <'ctx0', $A0.37, ctx.46>, 'ea0', $A0.37, 
+                       $A1.38, <'ctx0', $A0.37, ctx.46>, auth_in.45, sc0.50, nA.47>,
+                      pk0.49)
+    
+    2. $A0   = $A0.123
+       $A1   = $A1.124
+       auth_in
+             = auth_in.131
+       ctx   = ctx.132
+       nA    = nA.133
+       nR1   = nR1.134
+       pk0   = pk(x.244)
+       sc0   = sc0.136
+       sig01 = sign(<'s01', $A0.123, $A1.124, nR1.134, 
+                     <'ctx0', $A0.123, ctx.132>, 'ea0', $A0.123, $A1.124, 
+                     <'ctx0', $A0.123, ctx.132>, auth_in.131, sc0.136, nA.133>,
+                    x.244)
+       z     = true
+  */
+
+rule (modulo E) Authorized_Intermediary_TamperAuth:
+   [
+   In( <$A0, $A1, nR1, ctx, auth_in, sc0, nA, tau0, sig01> ),
+   !Ltk( $A1, ~sk1 ), !Pk( $A0, pk0 ), !SharedHmac( $dom, ~kA ),
+   Fr( ~sid1 ), Fr( ~nR2 ), Fr( ~auth_tampered )
+   ]
+  --[
+  Eq( verify(sig01,
+             <'s01', $A0, $A1, nR1, <'ctx0', $A0, ctx>, 'ea0', $A0, $A1, 
+              <'ctx0', $A0, ctx>, auth_in, sc0, nA>,
+             pk0),
+      true
+  ),
+  Eq( tau0,
+      hmac(~kA, <'ea0', $A0, $A1, <'ctx0', $A0, ctx>, auth_in, sc0, nA>)
+  ),
+  ConsumeNR( $A1, nR1 ), IntermediaryTampered( $A1, $A0, ~auth_tampered )
+  ]->
+   [
+   Out( <$A0, $A1, $A2, ~nR2, ~sid1, ctx, ~auth_tampered, sc0, sc0, nA, 
+         hmac(~kA,
+              <'ea1', $A0, $A1, $A2, <'ctx0', $A0, ctx>, ~auth_tampered, sc0, sc0, nA
+              >), 
+         sign(<'s12', $A1, $A2, ~nR2, <'ctx1', $A1, ~sid1>, 'ea1', $A0, $A1, $A2, 
+               <'ctx0', $A0, ctx>, ~auth_tampered, sc0, sc0, nA>,
+              ~sk1)
+        >
+   )
+   ]
+
+  /*
+  rule (modulo AC) Authorized_Intermediary_TamperAuth:
+     [
+     In( <$A0, $A1, nR1, ctx, auth_in, sc0, nA, tau0, sig01> ),
+     !Ltk( $A1, ~sk1 ), !Pk( $A0, pk0 ), !SharedHmac( $dom, ~kA ),
+     Fr( ~sid1 ), Fr( ~nR2 ), Fr( ~auth_tampered )
+     ]
+    --[
+    Eq( z, true ),
+    Eq( tau0,
+        hmac(~kA, <'ea0', $A0, $A1, <'ctx0', $A0, ctx>, auth_in, sc0, nA>)
+    ),
+    ConsumeNR( $A1, nR1 ), IntermediaryTampered( $A1, $A0, ~auth_tampered )
+    ]->
+     [
+     Out( <$A0, $A1, $A2, ~nR2, ~sid1, ctx, ~auth_tampered, sc0, sc0, nA, 
+           hmac(~kA,
+                <'ea1', $A0, $A1, $A2, <'ctx0', $A0, ctx>, ~auth_tampered, sc0, sc0, nA
+                >), 
+           sign(<'s12', $A1, $A2, ~nR2, <'ctx1', $A1, ~sid1>, 'ea1', $A0, $A1, $A2, 
+                 <'ctx0', $A0, ctx>, ~auth_tampered, sc0, sc0, nA>,
+                ~sk1)
+          >
+     )
+     ]
+    variants (modulo AC)
+    1. $A0   = $A0.39
+       $A1   = $A1.40
+       auth_in
+             = auth_in.48
+       ctx   = ctx.49
+       nA    = nA.50
+       nR1   = nR1.51
+       pk0   = pk0.52
+       sc0   = sc0.53
+       sig01 = sig01.54
+       z     = verify(sig01.54,
+                      <'s01', $A0.39, $A1.40, nR1.51, <'ctx0', $A0.39, ctx.49>, 'ea0', $A0.39, 
+                       $A1.40, <'ctx0', $A0.39, ctx.49>, auth_in.48, sc0.53, nA.50>,
+                      pk0.52)
+    
+    2. $A0   = $A0.129
+       $A1   = $A1.130
+       auth_in
+             = auth_in.138
+       ctx   = ctx.139
+       nA    = nA.140
+       nR1   = nR1.141
+       pk0   = pk(x.256)
+       sc0   = sc0.143
+       sig01 = sign(<'s01', $A0.129, $A1.130, nR1.141, 
+                     <'ctx0', $A0.129, ctx.139>, 'ea0', $A0.129, $A1.130, 
+                     <'ctx0', $A0.129, ctx.139>, auth_in.138, sc0.143, nA.140>,
+                    x.256)
+       z     = true
+  */
+
+rule (modulo E) Authorized_Intermediary_ScopeWiden:
+   [
+   In( <$A0, $A1, nR1, ctx, auth_in, sc0, nA, tau0, sig01> ),
+   !Ltk( $A1, ~sk1 ), !Pk( $A0, pk0 ), !SharedHmac( $dom, ~kA ),
+   Fr( ~sid1 ), Fr( ~nR2 ), Fr( ~sc_wide )
+   ]
+  --[
+  Eq( verify(sig01,
+             <'s01', $A0, $A1, nR1, <'ctx0', $A0, ctx>, 'ea0', $A0, $A1, 
+              <'ctx0', $A0, ctx>, auth_in, sc0, nA>,
+             pk0),
+      true
+  ),
+  Eq( tau0,
+      hmac(~kA, <'ea0', $A0, $A1, <'ctx0', $A0, ctx>, auth_in, sc0, nA>)
+  ),
+  ConsumeNR( $A1, nR1 ), IntermediaryWidened( $A1, $A0, ~sc_wide )
+  ]->
+   [
+   Out( <$A0, $A1, $A2, ~nR2, ~sid1, ctx, auth_in, sc0, ~sc_wide, nA, 
+         hmac(~kA,
+              <'ea1', $A0, $A1, $A2, <'ctx0', $A0, ctx>, auth_in, sc0, ~sc_wide, nA>), 
+         sign(<'s12', $A1, $A2, ~nR2, <'ctx1', $A1, ~sid1>, 'ea1', $A0, $A1, $A2, 
+               <'ctx0', $A0, ctx>, auth_in, sc0, ~sc_wide, nA>,
+              ~sk1)
+        >
+   )
+   ]
+
+  /*
+  rule (modulo AC) Authorized_Intermediary_ScopeWiden:
+     [
+     In( <$A0, $A1, nR1, ctx, auth_in, sc0, nA, tau0, sig01> ),
+     !Ltk( $A1, ~sk1 ), !Pk( $A0, pk0 ), !SharedHmac( $dom, ~kA ),
+     Fr( ~sid1 ), Fr( ~nR2 ), Fr( ~sc_wide )
+     ]
+    --[
+    Eq( z, true ),
+    Eq( tau0,
+        hmac(~kA, <'ea0', $A0, $A1, <'ctx0', $A0, ctx>, auth_in, sc0, nA>)
+    ),
+    ConsumeNR( $A1, nR1 ), IntermediaryWidened( $A1, $A0, ~sc_wide )
+    ]->
+     [
+     Out( <$A0, $A1, $A2, ~nR2, ~sid1, ctx, auth_in, sc0, ~sc_wide, nA, 
+           hmac(~kA,
+                <'ea1', $A0, $A1, $A2, <'ctx0', $A0, ctx>, auth_in, sc0, ~sc_wide, nA>), 
+           sign(<'s12', $A1, $A2, ~nR2, <'ctx1', $A1, ~sid1>, 'ea1', $A0, $A1, $A2, 
+                 <'ctx0', $A0, ctx>, auth_in, sc0, ~sc_wide, nA>,
+                ~sk1)
+          >
+     )
+     ]
+    variants (modulo AC)
+    1. $A0   = $A0.39
+       $A1   = $A1.40
+       auth_in
+             = auth_in.48
+       ctx   = ctx.49
+       nA    = nA.50
+       nR1   = nR1.51
+       pk0   = pk0.52
+       sc0   = sc0.53
+       sig01 = sig01.54
+       z     = verify(sig01.54,
+                      <'s01', $A0.39, $A1.40, nR1.51, <'ctx0', $A0.39, ctx.49>, 'ea0', $A0.39, 
+                       $A1.40, <'ctx0', $A0.39, ctx.49>, auth_in.48, sc0.53, nA.50>,
+                      pk0.52)
+    
+    2. $A0   = $A0.129
+       $A1   = $A1.130
+       auth_in
+             = auth_in.138
+       ctx   = ctx.139
+       nA    = nA.140
+       nR1   = nR1.141
+       pk0   = pk(x.256)
+       sc0   = sc0.143
+       sig01 = sign(<'s01', $A0.129, $A1.130, nR1.141, 
+                     <'ctx0', $A0.129, ctx.139>, 'ea0', $A0.129, $A1.130, 
+                     <'ctx0', $A0.129, ctx.139>, auth_in.138, sc0.143, nA.140>,
+                    x.256)
+       z     = true
+  */
+
+rule (modulo E) Verifier_Receive:
+   [
+   In( <$A0, $A1, $A2, nR2, sid1, ctx, auth_recv, sc0, sc1, nA, tau1, sig12>
+   ),
+   !Pk( $A1, pk1 ), !SharedHmac( $dom, ~kA )
+   ]
+  --[
+  Eq( verify(sig12,
+             <'s12', $A1, $A2, nR2, <'ctx1', $A1, sid1>, 'ea1', $A0, $A1, $A2, 
+              <'ctx0', $A0, ctx>, auth_recv, sc0, sc1, nA>,
+             pk1),
+      true
+  ),
+  Eq( tau1,
+      hmac(~kA,
+           <'ea1', $A0, $A1, $A2, <'ctx0', $A0, ctx>, auth_recv, sc0, sc1, nA>)
+  ),
+  ConsumeNR( $A2, nR2 ), ConsumeNA( $A2, nA ),
+  VerifierAccept( $A2, $A0, $A1, sid1, auth_recv, sc1 )
+  ]->
+   [ ]
+
+  /*
+  rule (modulo AC) Verifier_Receive:
+     [
+     In( <$A0, $A1, $A2, nR2, sid1, ctx, auth_recv, sc0, sc1, nA, tau1, sig12>
+     ),
+     !Pk( $A1, pk1 ), !SharedHmac( $dom, ~kA )
+     ]
+    --[
+    Eq( z, true ),
+    Eq( tau1,
+        hmac(~kA,
+             <'ea1', $A0, $A1, $A2, <'ctx0', $A0, ctx>, auth_recv, sc0, sc1, nA>)
+    ),
+    ConsumeNR( $A2, nR2 ), ConsumeNA( $A2, nA ),
+    VerifierAccept( $A2, $A0, $A1, sid1, auth_recv, sc1 )
+    ]->
+     [ ]
+    variants (modulo AC)
+    1. $A0   = $A0.31
+       $A1   = $A1.32
+       $A2   = $A2.33
+       auth_recv
+             = auth_recv.36
+       ctx   = ctx.37
+       nA    = nA.38
+       nR2   = nR2.39
+       pk1   = pk1.40
+       sc0   = sc0.41
+       sc1   = sc1.42
+       sid1  = sid1.43
+       sig12 = sig12.44
+       z     = verify(sig12.44,
+                      <'s12', $A1.32, $A2.33, nR2.39, <'ctx1', $A1.32, sid1.43>, 'ea1', 
+                       $A0.31, $A1.32, $A2.33, <'ctx0', $A0.31, ctx.37>, auth_recv.36, sc0.41, 
+                       sc1.42, nA.38>,
+                      pk1.40)
+    
+    2. $A0   = $A0.45
+       $A1   = $A1.46
+       $A2   = $A2.47
+       auth_recv
+             = auth_recv.50
+       ctx   = ctx.51
+       nA    = nA.52
+       nR2   = nR2.53
+       pk1   = pk(x.88)
+       sc0   = sc0.55
+       sc1   = sc1.56
+       sid1  = sid1.57
+       sig12 = sign(<'s12', $A1.46, $A2.47, nR2.53, <'ctx1', $A1.46, sid1.57>, 
+                     'ea1', $A0.45, $A1.46, $A2.47, <'ctx0', $A0.45, ctx.51>, auth_recv.50, 
+                     sc0.55, sc1.56, nA.52>,
+                    x.88)
+       z     = true
+  */
+
+lemma baseline_exec:
+  exists-trace
+  "∃ A2 A0 A1 sid auth sc #i #j ctx.
+    (((((OriginAuth( A0, ctx, auth, sc ) @ #j) ∧
+        (VerifierAccept( A2, A0, A1, sid, auth, sc ) @ #i)) ∧
+       (#j < #i)) ∧
+      (¬(∃ #r. RevealLtk( A0 ) @ #r))) ∧
+     (¬(∃ #r. RevealLtk( A1 ) @ #r))) ∧
+    (¬(∃ d #r. RevealHmac( d ) @ #r))"
+/*
+guarded formula characterizing all satisfying traces:
+"∃ A2 A0 A1 sid auth sc #i #j ctx.
+  (OriginAuth( A0, ctx, auth, sc ) @ #j) ∧
+  (VerifierAccept( A2, A0, A1, sid, auth, sc ) @ #i)
+ ∧
+  (#j < #i) ∧
+  (∀ #r. (RevealLtk( A0 ) @ #r) ⇒ ⊥) ∧
+  (∀ #r. (RevealLtk( A1 ) @ #r) ⇒ ⊥) ∧
+  (∀ d #r. (RevealHmac( d ) @ #r) ⇒ ⊥)"
+*/
+simplify
+solve( !Pk( $A1, pk(x) ) ▶₁ #i )
+  case Register_Agent
+  solve( !SharedHmac( $dom, ~kA ) ▶₂ #i )
+    case Setup_Domain_Hmac
+    solve( !Ltk( $A0, ~sk0 ) ▶₀ #j )
+      case Register_Agent
+      solve( !SharedHmac( $dom.1, ~kA.1 ) ▶₁ #j )
+        case Setup_Domain_Hmac
+        solve( !KU( sign(<'s12', $A1, $A2, nR2, <'ctx1', $A1, sid>, 'ea1', $A0, 
+                          $A1, $A2, <'ctx0', $A0, ctx>, ~auth, sc0, ~sc0.1, nA>,
+                         ~sk)
+               ) @ #vk.22 )
+          case Intermediary_Forward_Honest
+          solve( !KU( sign(<'s01', $A0, $A1, nR1.1, <'ctx0', $A0, ctx>, 'ea0', 
+                            $A0, $A1, <'ctx0', $A0, ctx>, ~auth, ~sc0, nA>,
+                           ~sk0)
+                 ) @ #vk.32 )
+            case Origin_Init
+            solve( !KU( hmac(~kA,
+                             <'ea1', $A0, $A1, $A2, <'ctx0', $A0, ~ctx>, ~auth, ~sc0, ~sc0, ~nA>)
+                   ) @ #vk.29 )
+              case Intermediary_Forward_Honest
+              solve( !KU( sign(<'s01', $A0, $A1, nR1.1, <'ctx0', $A0, ~ctx>, 'ea0', 
+                                $A0, $A1, <'ctx0', $A0, ~ctx>, ~auth, ~sc0, ~nA>,
+                               ~sk0)
+                     ) @ #vk.43 )
+                case Origin_Init
+                solve( !KU( hmac(~kA,
+                                 <'ea0', $A0, $A1, <'ctx0', $A0, ~ctx>, ~auth, ~sc0, ~nA>)
+                       ) @ #vk.32 )
+                  case Origin_Init
+                  solve( !KU( ~auth ) @ #vk.29 )
+                    case Origin_Init
+                    solve( !KU( ~sc0 ) @ #vk.30 )
+                      case Origin_Init
+                      solve( !KU( ~nR2 ) @ #vk.28 )
+                        case Intermediary_Forward_Honest
+                        solve( !KU( ~sid1 ) @ #vk.29 )
+                          case Intermediary_Forward_Honest
+                          solve( !KU( ~ctx ) @ #vk.30 )
+                            case Origin_Init
+                            solve( !KU( ~nA ) @ #vk.31 )
+                              case Origin_Init
+                              solve( !KU( ~nR1 ) @ #vk.32 )
+                                case Origin_Init
+                                SOLVED // trace found
+                              qed
+                            qed
+                          qed
+                        qed
+                      qed
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      qed
+    qed
+  qed
+qed
+
+lemma baseline_origin_authority_integrity:
+  all-traces
+  "∀ A2 A0 A1 sid auth sc #i.
+    (((VerifierAccept( A2, A0, A1, sid, auth, sc ) @ #i) ∧
+      (¬(∃ #r. RevealLtk( A0 ) @ #r))) ∧
+     (¬(∃ d #r. RevealHmac( d ) @ #r))) ⇒
+    (∃ ctx sc0 #j. (OriginAuth( A0, ctx, auth, sc0 ) @ #j) ∧ (#j < #i))"
+/*
+guarded formula characterizing all counter-examples:
+"∃ A2 A0 A1 sid auth sc #i.
+  (VerifierAccept( A2, A0, A1, sid, auth, sc ) @ #i)
+ ∧
+  (∀ #r. (RevealLtk( A0 ) @ #r) ⇒ ⊥) ∧
+  (∀ d #r. (RevealHmac( d ) @ #r) ⇒ ⊥) ∧
+  (∀ ctx sc0 #j. (OriginAuth( A0, ctx, auth, sc0 ) @ #j) ⇒ ¬(#j < #i))"
+*/
+simplify
+solve( !Pk( $A1, pk(x) ) ▶₁ #i )
+  case Register_Agent
+  solve( !SharedHmac( $dom, ~kA ) ▶₂ #i )
+    case Setup_Domain_Hmac
+    solve( !KU( sign(<'s12', $A1, $A2, nR2, <'ctx1', $A1, sid>, 'ea1', $A0, 
+                      $A1, $A2, <'ctx0', $A0, ctx>, auth, sc0, sc, nA>,
+                     ~sk)
+           ) @ #vk.22 )
+      case Authorized_Intermediary_TamperAuth
+      solve( !KU( sign(<'s01', $A0, $A1, nR1, <'ctx0', $A0, ctx>, 'ea0', $A0, 
+                        $A1, <'ctx0', $A0, ctx>, auth_in, sc, nA>,
+                       ~sk.1)
+             ) @ #vk.33 )
+        case Origin_Init
+        solve( !KU( hmac(~kA,
+                         <'ea1', $A0, $A1, $A2, <'ctx0', $A0, ~ctx>, ~auth_tampered, ~sc0, ~sc0, 
+                          ~nA>)
+               ) @ #vk.29 )
+          case Authorized_Intermediary_TamperAuth
+          solve( !KU( hmac(~kA,
+                           <'ea0', $A0, $A1, <'ctx0', $A0, ~ctx>, ~auth, ~sc0, ~nA>)
+                 ) @ #vk.33 )
+            case Origin_Init
+            solve( !KU( ~nR2 ) @ #vk.25 )
+              case Authorized_Intermediary_TamperAuth
+              solve( !KU( ~sid1 ) @ #vk.27 )
+                case Authorized_Intermediary_TamperAuth
+                solve( !KU( ~auth_tampered ) @ #vk.29 )
+                  case Authorized_Intermediary_TamperAuth
+                  solve( !KU( ~ctx ) @ #vk.29 )
+                    case Origin_Init
+                    solve( !KU( ~sc0 ) @ #vk.30 )
+                      case Origin_Init
+                      solve( !KU( ~nA ) @ #vk.31 )
+                        case Origin_Init
+                        solve( !KU( ~nR1 ) @ #vk.32 )
+                          case Origin_Init
+                          solve( !KU( ~auth ) @ #vk.33 )
+                            case Origin_Init
+                            SOLVED // trace found
+                          qed
+                        qed
+                      qed
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      qed
+    qed
+  qed
+qed
+
+lemma baseline_scope_monotonicity:
+  all-traces
+  "∀ A2 A0 A1 sid auth sc #i.
+    (((VerifierAccept( A2, A0, A1, sid, auth, sc ) @ #i) ∧
+      (¬(∃ #r. RevealLtk( A0 ) @ #r))) ∧
+     (¬(∃ d #r. RevealHmac( d ) @ #r))) ⇒
+    (∃ ctx #j. (OriginAuth( A0, ctx, auth, sc ) @ #j) ∧ (#j < #i))"
+/*
+guarded formula characterizing all counter-examples:
+"∃ A2 A0 A1 sid auth sc #i.
+  (VerifierAccept( A2, A0, A1, sid, auth, sc ) @ #i)
+ ∧
+  (∀ #r. (RevealLtk( A0 ) @ #r) ⇒ ⊥) ∧
+  (∀ d #r. (RevealHmac( d ) @ #r) ⇒ ⊥) ∧
+  (∀ ctx #j. (OriginAuth( A0, ctx, auth, sc ) @ #j) ⇒ ¬(#j < #i))"
+*/
+simplify
+solve( !Pk( $A1, pk(x) ) ▶₁ #i )
+  case Register_Agent
+  solve( !SharedHmac( $dom, ~kA ) ▶₂ #i )
+    case Setup_Domain_Hmac
+    solve( !KU( sign(<'s12', $A1, $A2, nR2, <'ctx1', $A1, sid>, 'ea1', $A0, 
+                      $A1, $A2, <'ctx0', $A0, ctx>, auth, sc0, sc, nA>,
+                     ~sk)
+           ) @ #vk.22 )
+      case Authorized_Intermediary_ScopeWiden
+      solve( !KU( sign(<'s01', $A0, $A1, nR1, <'ctx0', $A0, ctx>, 'ea0', $A0, 
+                        $A1, <'ctx0', $A0, ctx>, auth, sc0, nA>,
+                       ~sk.1)
+             ) @ #vk.33 )
+        case Origin_Init
+        solve( !KU( hmac(~kA,
+                         <'ea1', $A0, $A1, $A2, <'ctx0', $A0, ~ctx>, ~auth, ~sc0, ~sc_wide, ~nA>)
+               ) @ #vk.30 )
+          case Authorized_Intermediary_ScopeWiden
+          solve( !KU( hmac(~kA,
+                           <'ea0', $A0, $A1, <'ctx0', $A0, ~ctx>, ~auth, ~sc0, ~nA>)
+                 ) @ #vk.33 )
+            case Origin_Init
+            solve( !KU( ~nR2 ) @ #vk.25 )
+              case Authorized_Intermediary_ScopeWiden
+              solve( !KU( ~sid1 ) @ #vk.27 )
+                case Authorized_Intermediary_ScopeWiden
+                solve( !KU( ~sc_wide ) @ #vk.31 )
+                  case Authorized_Intermediary_ScopeWiden
+                  solve( !KU( ~ctx ) @ #vk.29 )
+                    case Origin_Init
+                    solve( !KU( ~auth ) @ #vk.30 )
+                      case Origin_Init
+                      solve( !KU( ~sc0 ) @ #vk.31 )
+                        case Origin_Init
+                        solve( !KU( ~nA ) @ #vk.32 )
+                          case Origin_Init
+                          solve( !KU( ~nR1 ) @ #vk.33 )
+                            case Origin_Init
+                            SOLVED // trace found
+                          qed
+                        qed
+                      qed
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      qed
+    qed
+  qed
+qed
+
+lemma baseline_context_binding:
+  all-traces
+  "∀ A2 A0 A1 sid auth sc #i.
+    (((VerifierAccept( A2, A0, A1, sid, auth, sc ) @ #i) ∧
+      (¬(∃ #r. RevealLtk( A0 ) @ #r))) ∧
+     (¬(∃ d #r. RevealHmac( d ) @ #r))) ⇒
+    (∃ a0 sc0 #j. (OriginAuth( A0, sid, a0, sc0 ) @ #j) ∧ (#j < #i))"
+/*
+guarded formula characterizing all counter-examples:
+"∃ A2 A0 A1 sid auth sc #i.
+  (VerifierAccept( A2, A0, A1, sid, auth, sc ) @ #i)
+ ∧
+  (∀ #r. (RevealLtk( A0 ) @ #r) ⇒ ⊥) ∧
+  (∀ d #r. (RevealHmac( d ) @ #r) ⇒ ⊥) ∧
+  (∀ a0 sc0 #j. (OriginAuth( A0, sid, a0, sc0 ) @ #j) ⇒ ¬(#j < #i))"
+*/
+simplify
+solve( !Pk( $A1, pk(x) ) ▶₁ #i )
+  case Register_Agent
+  solve( !SharedHmac( $dom, ~kA ) ▶₂ #i )
+    case Setup_Domain_Hmac
+    solve( !KU( sign(<'s12', $A1, $A2, nR2, <'ctx1', $A1, sid>, 'ea1', $A0, 
+                      $A1, $A2, <'ctx0', $A0, ctx>, auth, sc0, sc, nA>,
+                     ~sk)
+           ) @ #vk.22 )
+      case Authorized_Intermediary_ScopeWiden
+      solve( !KU( sign(<'s01', $A0, $A1, nR1, <'ctx0', $A0, ctx>, 'ea0', $A0, 
+                        $A1, <'ctx0', $A0, ctx>, auth, sc0, nA>,
+                       ~sk.1)
+             ) @ #vk.33 )
+        case Origin_Init
+        solve( !KU( hmac(~kA,
+                         <'ea1', $A0, $A1, $A2, <'ctx0', $A0, ~ctx>, ~auth, ~sc0, ~sc_wide, ~nA>)
+               ) @ #vk.30 )
+          case Authorized_Intermediary_ScopeWiden
+          solve( !KU( hmac(~kA,
+                           <'ea0', $A0, $A1, <'ctx0', $A0, ~ctx>, ~auth, ~sc0, ~nA>)
+                 ) @ #vk.33 )
+            case Origin_Init
+            solve( !KU( ~nR2 ) @ #vk.25 )
+              case Authorized_Intermediary_ScopeWiden
+              solve( !KU( ~sid1 ) @ #vk.27 )
+                case Authorized_Intermediary_ScopeWiden
+                solve( !KU( ~sc_wide ) @ #vk.31 )
+                  case Authorized_Intermediary_ScopeWiden
+                  solve( !KU( ~ctx ) @ #vk.29 )
+                    case Origin_Init
+                    solve( !KU( ~auth ) @ #vk.30 )
+                      case Origin_Init
+                      solve( !KU( ~sc0 ) @ #vk.31 )
+                        case Origin_Init
+                        solve( !KU( ~nA ) @ #vk.32 )
+                          case Origin_Init
+                          solve( !KU( ~nR1 ) @ #vk.33 )
+                            case Origin_Init
+                            SOLVED // trace found
+                          qed
+                        qed
+                      qed
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      qed
+    qed
+  qed
+qed
+
+lemma baseline_pfs:
+  all-traces
+  "∀ A B k #i.
+    ((((BaseSessKey( A, B, k ) @ #i) ∧
+       (¬(∃ #r. (RevealLtk( A ) @ #r) ∧ (#r < #i)))) ∧
+      (¬(∃ #r. (RevealLtk( B ) @ #r) ∧ (#r < #i)))) ∧
+     (¬(∃ d #r. (RevealHmac( d ) @ #r) ∧ (#r < #i)))) ⇒
+    (¬(∃ #m. K( k ) @ #m))"
+/*
+guarded formula characterizing all counter-examples:
+"∃ A B k #i.
+  (BaseSessKey( A, B, k ) @ #i)
+ ∧
+  (∀ #r. (RevealLtk( A ) @ #r) ⇒ ¬(#r < #i)) ∧
+  (∀ #r. (RevealLtk( B ) @ #r) ⇒ ¬(#r < #i)) ∧
+  (∀ d #r. (RevealHmac( d ) @ #r) ⇒ ¬(#r < #i)) ∧
+  (∃ #m. (K( k ) @ #m))"
+*/
+simplify
+solve( !Ltk( $A0, ~sk0 ) ▶₀ #i )
+  case Register_Agent
+  solve( !SharedHmac( $dom, ~kA ) ▶₁ #i )
+    case Setup_Domain_Hmac
+    solve( !KU( h(<'base-sess', ~kA, $A0, $A1, ~nA>) ) @ #vk )
+      case c_h
+      solve( !KU( ~kA ) @ #vk.4 )
+        case Reveal_Shared_Hmac
+        solve( !KU( ~nA ) @ #vk.9 )
+          case Origin_Init
+          SOLVED // trace found
+        qed
+      qed
+    qed
+  qed
+qed
+
+/* All wellformedness checks were successful. */
+
+/*
+Generated from:
+Tamarin version 1.12.0
+Maude version 3.5.1
+Git revision: 82780bbaf3328a45f624ddb41e51bf75425f851c (with uncommited changes), branch: master
+Compiled at: 2026-03-07 14:22:39.174278293 UTC
+*/
+
+end
+
+==============================================================================
+summary of summaries:
+
+analyzed: models/baseline_shared_hmac.spthy
+
+  processing time: 16.64s
+  
+  baseline_exec (exists-trace): verified (18 steps)
+  baseline_origin_authority_integrity (all-traces): falsified - found trace (16 steps)
+  baseline_scope_monotonicity (all-traces): falsified - found trace (16 steps)
+  baseline_context_binding (all-traces): falsified - found trace (16 steps)
+  baseline_pfs (all-traces): falsified - found trace (7 steps)
+
+==============================================================================
